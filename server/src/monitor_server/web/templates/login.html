@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Monitor{% endblock %}
+{% block body %}
+<main class="login">
+  <form class="card login-card" method="post" action="/login">
+    <h1>Monitor</h1>
+    <p class="muted">Sign in to see your activity.</p>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <label>Username
+      <input name="username" autocomplete="username" required maxlength="64"
+             value="{{ username or '' }}" autofocus>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required maxlength="256">
+    </label>
+    <button type="submit" class="primary">Sign in</button>
+    <p class="fine">Admins can see every user's activity. Regular users see only their own.</p>
+  </form>
+</main>
+{% endblock %}

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Monitor{% endblock %}
+{% block body_attrs %}data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-role="{{ user.role }}"{% endblock %}
+{% block body %}
+<header class="topbar">
+  <div class="brand">Monitor</div>
+  <div class="who">
+    <span>{{ user.username }}</span>
+    <span class="role-tag">{{ user.role }}</span>
+    <form method="post" action="/logout"><button type="submit" class="ghost">Sign out</button></form>
+  </div>
+</header>
+
+<main class="page">
+  <section class="filters card" aria-label="Filters">
+    {% if user.role == "admin" %}
+    <label>User
+      <select id="f-user"><option value="">All users</option></select>
+    </label>
+    {% endif %}
+    <label>From <input type="date" id="f-from"></label>
+    <label>To <input type="date" id="f-to"></label>
+    <div class="quick" role="group" aria-label="Quick ranges">
+      <button type="button" class="chip" data-range="today">Today</button>
+      <button type="button" class="chip" data-range="7d">7 days</button>
+      <button type="button" class="chip" data-range="30d">30 days</button>
+    </div>
+    <label>Source
+      <select id="f-source">
+        <option value="">All</option>
+        <option value="window">Window</option>
+        <option value="process">Process</option>
+        <option value="idle">Idle</option>
+        <option value="browser">Browser</option>
+        <option value="terminal">Terminal</option>
+      </select>
+    </label>
+    <label class="check" title="Hide process events for apps that have never had a window in focus (background helpers)">
+      <input type="checkbox" id="f-visible" checked> Visible-window apps only
+    </label>
+  </section>
+
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+
+  <section class="tiles" aria-label="Summary">
+    <div class="card tile"><div class="tile-label">Focus time</div><div class="tile-value" id="t-focus">–</div></div>
+    <div class="card tile"><div class="tile-label">Idle time</div><div class="tile-value" id="t-idle">–</div></div>
+    <div class="card tile"><div class="tile-label">Apps used</div><div class="tile-value" id="t-apps">–</div></div>
+    <div class="card tile"><div class="tile-label">Window switches</div><div class="tile-value" id="t-switches">–</div></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2 id="apps-title">Focus time by app</h2>
+      <table class="totals" id="apps-table">
+        <thead><tr><th>App</th><th class="num">Time</th><th class="share-col">Share</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    {% if user.role == "admin" %}
+    <div class="card" id="users-card">
+      <h2>Time by user</h2>
+      <table class="totals" id="users-table">
+        <thead><tr><th>User</th><th class="num">Focus</th><th class="num">Idle</th><th class="share-col">Share of focus</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Events</h2>
+    <div class="table-wrap">
+      <table class="events" id="events-table">
+        <thead><tr>
+          <th>Start</th>
+          {% if user.role == "admin" %}<th>User</th>{% endif %}
+          <th>Device</th><th>Source</th><th>App</th><th>Title</th><th class="num">Duration</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button type="button" id="more" class="ghost" hidden>Load more</button>
+  </section>
+</main>
+<script src="/static/dashboard.js" defer></script>
+{% endblock %}
