@@ -331,6 +331,30 @@ The loop can run without anyone logged in. It records nothing until someone logs
 from another terminal, then starts within one poll. Only one agent runs per buffer
 DB: a second copy exits straight away.
 
+### One command for everything
+
+Every agent job is also a subcommand of `python -m monitor_agent` (installed as
+`monitor-agent` in the venv). This is the command surface the packaged executable
+will have; the module commands above keep working.
+
+| Command | Same as |
+|---|---|
+| `monitor-agent` / `monitor-agent run [--background\|--report\|--stop\|--force]` | `python -m monitor_agent.collector.loop …` |
+| `monitor-agent configure [--server-url URL] [--ca-file ca.pem\|--no-ca] [--show] [--gui]` | edit `MONITOR_SERVER_URL` / `MONITOR_CA_FILE` in `.env` (new) |
+| `monitor-agent login` / `logout` / `status` | `python -m monitor_agent.auth …` (status also shows the config and data folders) |
+| `monitor-agent consent --status\|--withdraw` | `python -m monitor_agent.consent …` |
+| `monitor-agent register --extension-id ID [--firefox] [--list] [--uninstall]` | `python -m monitor_agent.ingest.register_host …` |
+| `monitor-agent service install\|start\|stop\|status\|uninstall\|show` | `python -m monitor_agent.service …` |
+| `monitor-agent native-host` | started by the browser, never by hand |
+
+`configure` turns a bare host name into `https://…`, warns about plain `http://`
+outside your LAN, copies a CA file next to `.env` as `ca.pem`, and checks that the
+server answers (it saves either way). Run from a checkout, `.env` and `data/` stay in
+`agent/` exactly as before. A packaged (frozen) build keeps them in a per-user
+folder instead: `%LOCALAPPDATA%\Monitor`, `~/Library/Application Support/Monitor`
+or `~/.config/monitor`, and on its first launch it asks for the server address
+before anything else (cancel = it exits, nothing recorded).
+
 ## Run the agent on macOS or Linux
 
 The same agent runs on macOS and Linux (Python 3.11+). It records the focused app

@@ -198,7 +198,10 @@ Monitor/
     pyproject.toml
     src/monitor_agent/
       __init__.py
-      config.py
+      config.py            # BASE_DIR/.env; reload() after configure
+      runtime.py           # frozen detection, app dir, launch_command()
+      configure.py         # server URL + CA -> .env (CLI / console / GUI)
+      __main__.py          # single CLI: run, configure, login, register, service, ...
       sqlite_util.py       # WAL get_connection + native backups (reused by server)
       buffer.py            # local SQLite queue (pending_events, agent_state)
       redact.py            # strip secrets from titles/commands; redact_url (rule 8)
@@ -430,6 +433,20 @@ Build strictly in order; don't start a phase until the previous one runs.
     KeepAlive only on failure) / systemd user unit `monitor-agent.service`
     (graphical-session.target, SIGTERM stop, Restart=on-failure); Windows delegates
     to `install_agent_task.ps1`. Both run `loop --background`.
+- **Packaging (split A/B).**
+  - **A — frozen-ready refactor: DONE.** One CLI, `python -m monitor_agent <cmd>`
+    (`__main__.py`; console script `monitor-agent`): `run` (default), `configure`,
+    `login`, `logout`, `status`, `consent`, `register`, `service`, `native-host`.
+    The old `python -m monitor_agent.<module>` entry points still work (same
+    `main()`s). `runtime.py` detects `sys.frozen`: frozen → `.env`/`data/` in the
+    per-user app dir (`%LOCALAPPDATA%\Monitor`, `~/Library/Application Support/Monitor`,
+    `~/.config/monitor`), and launchd/systemd/Task Scheduler/native-host launchers
+    run `<exe> run --background` / `<exe> native-host` (`runtime.launch_command`).
+    Unfrozen paths and commands are unchanged. `configure.py` writes
+    MONITOR_SERVER_URL (+ CA copied to `ca.pem`) into that `.env` and reloads
+    settings in place; a frozen first launch without a URL asks (GUI or console)
+    before anything else — cancel = exit, nothing recorded.
+  - **B — PyInstaller build + per-OS installers: NEXT.**
 - **Phase 5 — Polish & deploy (split 5A/5B).**
   - **5A — deploy & ops: DONE.** Server TLS switch (`SSL_CERTFILE`/`SSL_KEYFILE`,
     `scripts/make_dev_cert.py` local CA; README: Caddy + Let's Encrypt or

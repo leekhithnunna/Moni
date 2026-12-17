@@ -80,8 +80,8 @@ def withdraw(db_path: Path | None = None) -> None:
     buffer.set_consent(False, db_path)
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m monitor_agent.consent")
+def main(argv: list[str] | None = None, prog: str | None = None) -> None:
+    parser = argparse.ArgumentParser(prog=prog or "python -m monitor_agent.consent")
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--status", action="store_true", help="show whether consent is on file"

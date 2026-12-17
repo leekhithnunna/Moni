@@ -197,8 +197,8 @@ def prompt_login(db_path: Path | None = None) -> bool:
     return True
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m monitor_agent.auth")
+def main(argv: list[str] | None = None, prog: str | None = None) -> None:
+    parser = argparse.ArgumentParser(prog=prog or "python -m monitor_agent.auth")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("login", help="log in (asks for consent first if needed)")
     sub.add_parser("logout", help="log out: recording and sync stop")

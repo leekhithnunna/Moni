@@ -14,7 +14,8 @@
 - Windows: calls scripts/install_agent_task.ps1 (Task Scheduler).
 
 All of them run `python -m monitor_agent.collector.loop --background` with the
-agent venv's python (the one running this command): consent + login dialogs on
+agent venv's python (the one running this command), or, in a frozen build,
+`<exe> run --background` with the app folder as working directory: consent + login dialogs on
 first run, nothing recorded until logged in, log in AGENT_LOG. Both launchd and
 systemd stop with SIGTERM, which the agent handles like Ctrl+C. They restart it
 only after a crash: declining consent exits 0 and stays stopped.
@@ -23,6 +24,7 @@ only after a crash: declining consent exits 0 and stays stopped.
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import plistlib
 import shutil
@@ -32,11 +34,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from monitor_agent import config
+from monitor_agent import config, runtime
 
 LABEL = "com.monitor.agent"
 UNIT = "monitor-agent.service"
 MODULE = "monitor_agent.collector.loop"
+TASK_NAME = "Monitor Agent"  # Windows Task Scheduler (same name as the .ps1 uses)
 
 Runner = Callable[[Sequence[str]], int]
 
@@ -48,18 +51,27 @@ def _run(cmd: Sequence[str]) -> int:
 
 @dataclass(frozen=True)
 class Paths:
-    python: str
-    agent_dir: Path
+    python: str  # the venv's python, or the frozen executable when frozen
+    agent_dir: Path  # working directory: agent/ or the per-user app folder
     home: Path
     log_dir: Path
+    frozen: bool = False
 
 
 def default_paths() -> Paths:
     return Paths(
         python=sys.executable,
-        agent_dir=config.AGENT_ROOT,
+        agent_dir=config.BASE_DIR,
         home=Path.home(),
         log_dir=config.settings.agent_log.parent,
+        frozen=runtime.is_frozen(),
+    )
+
+
+def agent_command(p: Paths, *args: str) -> list[str]:
+    """`<python> -m monitor_agent.collector.loop ARGS`, or `<exe> run ARGS` frozen."""
+    return runtime.launch_command(
+        "run", args, MODULE, frozen=p.frozen, executable=p.python
     )
 
 
@@ -74,7 +86,7 @@ def launchd_plist(p: Paths) -> bytes:
     return plistlib.dumps(
         {
             "Label": LABEL,
-            "ProgramArguments": [p.python, "-m", MODULE, "--background"],
+            "ProgramArguments": agent_command(p, "--background"),
             "WorkingDirectory": str(p.agent_dir),
             "RunAtLoad": True,  # at every login (and when installed)
             # Restart after a crash only; a clean exit (stop, declined consent) stays down.
@@ -105,6 +117,8 @@ def systemd_unit(p: Paths, target: str = "graphical-session.target") -> str:
     def q(value: str) -> str:  # systemd quoting for paths with spaces
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
+    exe, *rest = agent_command(p, "--background")
+
     return f"""[Unit]
 Description=Monitor activity agent (consent-based; records nothing until you log in)
 Documentation=https://github.com/leekhithnunna/Moni
@@ -114,7 +128,7 @@ PartOf={target}
 [Service]
 Type=simple
 WorkingDirectory={q(str(p.agent_dir))}
-ExecStart={q(p.python)} -m {MODULE} --background
+ExecStart={" ".join([q(exe), *rest])}
 # SIGTERM = the agent's graceful stop (closes open events, final sync).
 KillSignal=SIGTERM
 TimeoutStopSec=20
@@ -163,6 +177,8 @@ def install(
         if run(["systemctl", "--user", "enable", "--now", UNIT]) != 0:
             raise SystemExit("systemctl --user enable failed; see the message above.")
         print(f"Installed {path}. It starts now and with every graphical login.")
+    elif platform == "win32" and p.frozen:
+        _windows_frozen_install(run, p)
     elif platform == "win32":
         _windows_script(run)
     else:
@@ -175,6 +191,8 @@ def stop(platform: str, p: Paths, run: Runner = _run) -> None:
         run(["launchctl", "bootout", f"{_gui_domain()}/{LABEL}"])
     elif platform.startswith("linux"):
         run(["systemctl", "--user", "stop", UNIT])
+    elif platform == "win32" and p.frozen:
+        run(agent_command(p, "--stop"))  # graceful: the named stop event
     elif platform == "win32":
         _windows_script(run, "-Stop")
 
@@ -186,7 +204,7 @@ def start(platform: str, p: Paths, run: Runner = _run) -> None:
     elif platform.startswith("linux"):
         run(["systemctl", "--user", "start", UNIT])
     elif platform == "win32":
-        run(["schtasks", "/Run", "/TN", "Monitor Agent"])
+        run(["schtasks", "/Run", "/TN", TASK_NAME])
 
 
 def status(platform: str, p: Paths, run: Runner = _run) -> None:
@@ -194,6 +212,8 @@ def status(platform: str, p: Paths, run: Runner = _run) -> None:
         run(["launchctl", "print", f"{_gui_domain()}/{LABEL}"])
     elif platform.startswith("linux"):
         run(["systemctl", "--user", "--no-pager", "status", UNIT])
+    elif platform == "win32" and p.frozen:
+        run(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"])
     elif platform == "win32":
         _windows_script(run, "-Status")
     print(f"Agent log: {config.settings.agent_log}")
@@ -207,9 +227,46 @@ def uninstall(platform: str, p: Paths, run: Runner = _run) -> None:
         run(["systemctl", "--user", "disable", "--now", UNIT])
         unit_path(p).unlink(missing_ok=True)
         run(["systemctl", "--user", "daemon-reload"])
+    elif platform == "win32" and p.frozen:
+        run(agent_command(p, "--stop"))
+        run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"])
     elif platform == "win32":
         _windows_script(run, "-Uninstall")
     print("Removed the background service. Your data and login state are unchanged.")
+
+
+def windows_task_script(p: Paths) -> str:
+    """PowerShell that registers the per-user at-logon task for a frozen build
+    (same settings as scripts/install_agent_task.ps1, which isn't shipped)."""
+
+    def ps(value: str) -> str:  # single-quoted PowerShell literal
+        return "'" + value.replace("'", "''") + "'"
+
+    exe = runtime.windowless_executable(p.python)  # no console window at sign-in
+    args = " ".join(agent_command(p, "--background")[1:])
+    return f"""$ErrorActionPreference = 'Stop'
+$user = "$env:USERDOMAIN\\$env:USERNAME"
+$action = New-ScheduledTaskAction -Execute {ps(exe)} -Argument {ps(args)} -WorkingDirectory {ps(str(p.agent_dir))}
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName {ps(TASK_NAME)} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Monitor activity agent (consent-based). Remove: monitor-agent service uninstall' -Force | Out-Null
+Start-ScheduledTask -TaskName {ps(TASK_NAME)}
+Write-Host "Registered and started '{TASK_NAME}' for $user (starts at every sign-in)."
+"""
+
+
+def _windows_frozen_install(run: Runner, p: Paths) -> None:
+    script = windows_task_script(p)
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    shell = shutil.which("pwsh") or "powershell"
+    if run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]) != 0:
+        raise SystemExit(
+            "Registering the scheduled task failed; see the message above."
+        )
+    print(
+        "If this is the first run, accept the notice and log in in the window that opens."
+    )
 
 
 def _windows_script(run: Runner, *flags: str) -> None:
@@ -230,8 +287,8 @@ def _windows_script(run: Runner, *flags: str) -> None:
     )
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m monitor_agent.service")
+def main(argv: list[str] | None = None, prog: str | None = None) -> None:
+    parser = argparse.ArgumentParser(prog=prog or "python -m monitor_agent.service")
     parser.add_argument(
         "action", choices=["install", "start", "stop", "status", "uninstall", "show"]
     )
@@ -248,6 +305,8 @@ def main(argv: list[str] | None = None) -> None:
             print(launchd_plist(p).decode())
         elif platform.startswith("linux"):
             print(systemd_unit(p, args.target))
+        elif p.frozen:
+            print(windows_task_script(p))
         else:
             print("Windows uses scripts/install_agent_task.ps1 (Task Scheduler).")
         return

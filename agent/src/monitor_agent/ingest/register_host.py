@@ -7,7 +7,8 @@
     python -m monitor_agent.ingest.register_host --list          # where files go
 
 Run it with the agent venv's python: the launcher it writes starts the host with
-that same interpreter. Per OS:
+that same interpreter. In a frozen build (`monitor-agent register ...`) the
+launcher runs the executable itself: `<exe> native-host`. Per OS:
 
 - macOS: a com.monitor.agent.json manifest in each browser's
   ~/Library/Application Support/<browser>/NativeMessagingHosts/
@@ -33,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from monitor_agent import runtime
 from monitor_agent.ingest import host_manifest as hm
 from monitor_agent.ingest.native_host import HOST_NAME
 
@@ -108,10 +110,29 @@ def install_dir(platform: str, home: Path, env: Mapping[str, str]) -> Path:
     return Path(data) / "monitor" / "native-host"
 
 
-def launcher_text(platform: str, python: str) -> str:
+HOST_MODULE = "monitor_agent.ingest.native_host"
+
+
+def host_command(python: str, frozen: bool = False) -> list[str]:
+    """What the launcher runs: `<exe> native-host` in a frozen build,
+    `python -u -m monitor_agent.ingest.native_host` from a checkout."""
+    return runtime.launch_command(
+        "native-host",
+        (),
+        HOST_MODULE,
+        frozen=frozen,
+        executable=python,
+        python_flags=("-u",),
+    )
+
+
+def launcher_text(platform: str, python: str, frozen: bool = False) -> str:
+    """A tiny script the manifest points at (a manifest can't pass arguments)."""
+    exe, *rest = host_command(python, frozen)
+    args = " ".join(rest)
     if os_family(platform) == "win32":
-        return f'@echo off\r\n"{python}" -u -m monitor_agent.ingest.native_host %*\r\n'
-    return f'#!/bin/sh\nexec "{python}" -u -m monitor_agent.ingest.native_host "$@"\n'
+        return f'@echo off\r\n"{exe}" {args} %*\r\n'
+    return f'#!/bin/sh\nexec "{exe}" {args} "$@"\n'
 
 
 def launcher_path(platform: str, home: Path, env: Mapping[str, str]) -> Path:
@@ -160,11 +181,12 @@ def make_plan(
     extension_ids: list[str],
     browsers: list[str],
     gecko_id: str | None = None,
+    frozen: bool = False,
 ) -> Plan:
     """Everything register() would write, without touching disk or registry."""
     family = os_family(platform)
     launcher = launcher_path(platform, home, env)
-    plan = Plan(platform, launcher, launcher_text(platform, python))
+    plan = Plan(platform, launcher, launcher_text(platform, python, frozen))
     chromium = [b for b in browsers if b in CHROMIUM_BROWSERS]
     if chromium and not extension_ids:
         raise RegisterError(
@@ -240,9 +262,9 @@ def uninstall(
     return removed
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="python -m monitor_agent.ingest.register_host"
+        prog=prog or "python -m monitor_agent.ingest.register_host"
     )
     parser.add_argument(
         "--extension-id",
@@ -297,10 +319,11 @@ def main(argv: list[str] | None = None) -> None:
             platform=platform,
             home=home,
             env=env,
-            python=sys.executable,
+            python=sys.executable,  # the frozen executable itself when frozen
             extension_ids=args.extension_id,
             browsers=browsers,
             gecko_id=args.gecko_id,
+            frozen=runtime.is_frozen(),
         )
     except (RegisterError, hm.ManifestError) as exc:
         raise SystemExit(f"Error: {exc}") from None

@@ -560,8 +560,10 @@ def report(limit: int, source: str | None) -> None:
 # ---------- CLI ----------
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m monitor_agent.collector.loop")
+def main(argv: list[str] | None = None, prog: str | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog=prog or "python -m monitor_agent.collector.loop"
+    )
     parser.add_argument(
         "--report", action="store_true", help="print recent buffered events"
     )

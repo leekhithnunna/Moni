@@ -112,3 +112,63 @@ def ask_login(
     (pass_entry if default_username else user_entry).focus_set()
     root.mainloop()
     return result["ok"]
+
+
+def ask_server(current_url: str, try_save: Callable[[str, str], str | None]) -> bool:
+    """First-run setup: server address + optional CA file. try_save returns None
+    when saved, or an error to show; Cancel/close = False (nothing configured)."""
+    from tkinter import filedialog
+
+    root = _root()
+    result = {"ok": False}
+    frame = ttk.Frame(root, padding=16)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(
+        frame,
+        text="Which Monitor server should this agent use?\n"
+        "Use the address you were given (https://…).",
+    ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+    url_var = tk.StringVar(value=current_url)
+    ca_var = tk.StringVar()
+    ttk.Label(frame, text="Server").grid(row=1, column=0, sticky="w")
+    url_entry = ttk.Entry(frame, textvariable=url_var, width=40)
+    url_entry.grid(row=1, column=1, columnspan=2, pady=2, sticky="we")
+    ttk.Label(frame, text="CA file").grid(row=2, column=0, sticky="w")
+    ttk.Entry(frame, textvariable=ca_var, width=32).grid(row=2, column=1, pady=2)
+
+    def browse() -> None:
+        path = filedialog.askopenfilename(
+            parent=root,
+            title="CA certificate (ca.pem)",
+            filetypes=[("Certificates", "*.pem *.crt *.cer"), ("All files", "*")],
+        )
+        if path:
+            ca_var.set(path)
+
+    ttk.Button(frame, text="Browse…", command=browse).grid(row=2, column=2, padx=(6, 0))
+    ttk.Label(frame, text="Only for a LAN test server; leave empty otherwise.").grid(
+        row=3, column=1, columnspan=2, sticky="w"
+    )
+    error = ttk.Label(frame, text="", foreground="#b3261e", wraplength=360)
+    error.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+    def submit(_event: object = None) -> None:
+        error.configure(text="Checking…")
+        root.update_idletasks()
+        message = try_save(url_var.get().strip(), ca_var.get().strip())
+        if message is None:
+            result["ok"] = True
+            root.destroy()
+        else:
+            error.configure(text=message)
+
+    buttons = ttk.Frame(frame, padding=(0, 12, 0, 0))
+    buttons.grid(row=5, column=0, columnspan=3, sticky="e")
+    ttk.Button(buttons, text="Cancel", command=root.destroy).pack(side="right")
+    ttk.Button(buttons, text="Save", command=submit).pack(side="right", padx=8)
+    root.bind("<Return>", submit)
+    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    _center(root)
+    url_entry.focus_set()
+    root.mainloop()
+    return result["ok"]

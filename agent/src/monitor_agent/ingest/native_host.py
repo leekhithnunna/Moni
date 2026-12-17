@@ -355,9 +355,14 @@ def build_tracker() -> BrowserTracker:
     )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    """Started by the browser. argv = what the browser passed (origin, or the
+    manifest path + gecko id for Firefox); used only for the log."""
     _setup_logging()
-    log.info("Native host started (caller %s)", caller(sys.argv[1:]))
+    log.info(
+        "Native host started (caller %s)",
+        caller(sys.argv[1:] if argv is None else argv),
+    )
     buffer.init_db()
     tracker = build_tracker()
     watcher = _Watcher(tracker, settings.poll_interval)
