@@ -2,14 +2,8 @@
 {% block title %}Dashboard · Monitor{% endblock %}
 {% block body_attrs %}data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-role="{{ user.role }}"{% if user.role == "admin" %} data-csrf="{{ csrf }}"{% endif %}{% endblock %}
 {% block body %}
-<header class="topbar">
-  <div class="brand">Monitor</div>
-  <div class="who">
-    <span>{{ user.username }}</span>
-    <span class="role-tag">{{ user.role }}</span>
-    <form method="post" action="/logout"><button type="submit" class="ghost">Sign out</button></form>
-  </div>
-</header>
+{% set page = "dashboard" %}
+{% include "_topbar.html" %}
 
 <main class="page">
   <section class="filters card" aria-label="Filters">
@@ -108,6 +102,20 @@
     </table>
   </section>
   {% endif %}
+
+  <section class="card" aria-labelledby="term-title">
+    <h2 id="term-title">Terminal commands <span class="h-note">newest first, secrets redacted</span></h2>
+    <div class="table-wrap">
+      <table class="events terminal" id="terminal-table">
+        <thead><tr>
+          <th>Time</th>
+          {% if user.role == "admin" %}<th>User</th>{% endif %}
+          <th>Device</th><th>Shell</th><th>Command</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
 
   <section class="card">
     <h2>Events</h2>

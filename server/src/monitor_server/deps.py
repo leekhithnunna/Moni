@@ -93,13 +93,14 @@ def require_admin(user: Annotated[CurrentUser, Depends(current_user)]) -> Curren
     return user
 
 
-def dashboard_form_admin(
+def dashboard_form_user(
     request: Request, csrf: Annotated[str, Form(max_length=512)] = ""
 ) -> CurrentUser:
-    """Admin acting through a dashboard form post: session cookie + CSRF token.
+    """Anyone acting through a dashboard form post: session cookie + CSRF token.
 
     The cookie alone never authorizes a write (SameSite=Strict is the first line;
-    the per-session CSRF token is the second).
+    the per-session CSRF token is the second). Used only by the documented
+    dashboard form routes (CLAUDE.md section 8).
     """
     token = auth.read_session_cookie(request.cookies.get(auth.SESSION_COOKIE))
     if token is None:
@@ -109,6 +110,13 @@ def dashboard_form_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Bad or missing CSRF token"
         )
+    return user
+
+
+def dashboard_form_admin(
+    user: Annotated[CurrentUser, Depends(dashboard_form_user)],
+) -> CurrentUser:
+    """Admin acting through a dashboard form post (cookie + CSRF + admin role)."""
     return require_admin(user)
 
 
@@ -127,6 +135,7 @@ UserDep = Annotated[CurrentUser, Depends(current_user)]
 AdminDep = Annotated[CurrentUser, Depends(require_admin)]
 AgentDep = Annotated[CurrentUser, Depends(require_agent)]
 DashboardAdminDep = Annotated[CurrentUser, Depends(dashboard_form_admin)]
+DashboardUserDep = Annotated[CurrentUser, Depends(dashboard_form_user)]
 
 
 def scope_user_id(requested_user_id: int | None, user: CurrentUser) -> int | None:

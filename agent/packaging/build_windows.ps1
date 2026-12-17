@@ -97,7 +97,13 @@ try {
         Write-Host '==> Inno Setup 6 not found: skipping setup.exe (the zip is a complete installer).'
     }
     Write-Host ''
-    Write-Host "Done. Give friends: $zip"
+    $setup = Join-Path $OutDir "monitor-agent-$version-windows-setup.exe"
+    if ($iscc -and (Test-Path $setup)) {
+        Write-Host "Done. Give friends: $setup"
+        Write-Host "      (or the zip + install.cmd: $zip)"
+    } else {
+        Write-Host "Done. Give friends: $zip"
+    }
 } finally {
     Pop-Location
 }

@@ -1,0 +1,11 @@
+<header class="topbar">
+  <div class="brand"><a href="/dashboard" class="brand-link">Monitor</a></div>
+  <nav class="who" aria-label="Account">
+    <a href="/dashboard"{% if page == "dashboard" %} aria-current="page"{% endif %}>Dashboard</a>
+    {% if user.role == "admin" %}<a href="/dashboard/users"{% if page == "users" %} aria-current="page"{% endif %}>Users</a>{% endif %}
+    <a href="/account/password"{% if page == "password" %} aria-current="page"{% endif %}>Password</a>
+    <span>{{ user.username }}</span>
+    <span class="role-tag">{{ user.role }}</span>
+    <form method="post" action="/logout"><button type="submit" class="ghost">Sign out</button></form>
+  </nav>
+</header>

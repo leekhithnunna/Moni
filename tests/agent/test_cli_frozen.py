@@ -106,16 +106,37 @@ def test_old_module_entry_points_still_exist():
 
 
 def test_run_stops_when_first_run_setup_is_cancelled(monkeypatch):
+    from monitor_agent import tray
     from monitor_agent.collector import loop
 
     ran: list[list[str]] = []
+    trays: list[bool] = []
     monkeypatch.setattr(loop, "main", lambda args, prog=None: ran.append(args))
+    monkeypatch.setattr(tray, "run", lambda verbose=False: trays.append(verbose))
     monkeypatch.setattr(configure, "ensure_configured", lambda background: False)
     cli.main(["run"])
-    assert ran == []  # nothing configured -> nothing recorded
+    assert ran == [] and trays == []  # nothing configured -> nothing recorded
     monkeypatch.setattr(configure, "ensure_configured", lambda background: True)
     cli.main(["run", "--background"])
-    assert ran == [["--background"]]
+    assert trays and ran == []  # default: the tray (which supervises the loop)
+    cli.main(["run", "--headless", "--background"])
+    assert ran == [["--headless", "--background"]]
+
+
+def test_run_falls_back_to_headless_without_a_tray(monkeypatch):
+    from monitor_agent import tray
+    from monitor_agent.collector import loop
+
+    ran: list[list[str]] = []
+
+    def no_tray(verbose=False):
+        raise tray.TrayUnavailable("no display")
+
+    monkeypatch.setattr(loop, "main", lambda args, prog=None: ran.append(args))
+    monkeypatch.setattr(tray, "run", no_tray)
+    monkeypatch.setattr(configure, "ensure_configured", lambda background: True)
+    cli.main(["run", "--background"])
+    assert ran and "--headless" in ran[0] and "--background" in ran[0]
 
 
 # ---------- frozen vs unfrozen paths (required) ----------
@@ -234,7 +255,7 @@ def test_frozen_windows_service(tmp_path):
     assert "-Argument 'run --background'" in script
     assert "Register-ScheduledTask -TaskName 'Monitor Agent'" in script
     service.stop("win32", p, run)
-    assert run_calls[-1] == [str(exe), "run", "--stop"]
+    assert run_calls[-1] == [str(exe), "run", "--headless", "--stop"]
     service.uninstall("win32", p, run)
     assert run_calls[-1] == ["schtasks", "/Delete", "/TN", "Monitor Agent", "/F"]
 
@@ -330,3 +351,23 @@ def test_checkout_never_prompts(app_config, monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(configure, "configure_gui", lambda: pytest.fail("prompted"))
     assert configure.ensure_configured(background=True)
+
+
+def test_console_configure_cancels_on_closed_stdin(monkeypatch):
+    saved = []
+    monkeypatch.setattr(configure, "apply", lambda *a, **k: saved.append(a))
+
+    def eof(_prompt):
+        raise EOFError
+
+    assert configure.configure_console(eof) is False
+    assert saved == []
+
+
+def test_login_help_needs_no_configuration(monkeypatch, capsys):
+    monkeypatch.setattr(
+        configure, "ensure_configured", lambda background: pytest.fail("asked")
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["login", "--help"])
+    assert exc.value.code == 0

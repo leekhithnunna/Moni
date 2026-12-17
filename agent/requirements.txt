@@ -6,7 +6,13 @@ psutil>=5.9
 pywin32>=306; sys_platform == "win32"
 pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"   # also pulls in AppKit (Cocoa)
 python-xlib>=0.33; sys_platform == "linux"
+# Notifications on macOS (UNUserNotificationCenter inside the .app bundle).
+pyobjc-framework-UserNotifications>=10.0; sys_platform == "darwin"
 httpx>=0.27
+# Tray / menu-bar icon (pystray uses pywin32-free ctypes on Windows, AppKit on
+# macOS, python-xlib or AppIndicator on Linux) and the icon images (Pillow).
+pystray>=0.19
+Pillow>=10.0
 python-dotenv>=1.0
 
 # dev / test

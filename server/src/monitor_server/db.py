@@ -124,6 +124,24 @@ def main(argv: list[str] | None = None) -> None:
     log.info("Server DB ready at %s (schema v%d)", config.settings.db_path, version)
     log.info("Tables: %s", ", ".join(list_tables()))
 
+    seed = config.seed_admin_credentials()
+    if seed is not None:
+        try:
+            with connect() as conn:
+                created = manage.seed_admin(conn, *seed)
+        except manage.UserError as exc:
+            raise SystemExit(f"SEED_ADMIN_USERNAME/PASSWORD: {exc}") from None
+        name = manage.normalize_username(seed[0])
+        if created:
+            log.info(
+                "Created admin '%s' from SEED_ADMIN_USERNAME/SEED_ADMIN_PASSWORD.", name
+            )
+            log.info(
+                "Change that password now: dashboard > Password (or manage set-password)."
+            )
+        else:
+            log.info("User '%s' already exists; left unchanged.", name)
+        return
     with connect() as conn:
         if manage.admin_exists(conn):
             log.info("An admin account already exists.")

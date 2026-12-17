@@ -11,10 +11,10 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Response, status
 
-from monitor_server import auth, db
+from monitor_server import auth, db, manage
 from monitor_server.deps import UserDep
 from monitor_server.manage import normalize_username
-from monitor_server.models import LoginRequest, LoginResponse
+from monitor_server.models import LoginRequest, LoginResponse, PasswordChange
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -115,4 +115,23 @@ def login(body: LoginRequest) -> LoginResponse:
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(user: UserDep) -> Response:
     close_session(user.session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def change_password(user_id: int, current_password: str, new_password: str) -> None:
+    """Shared by the API and the dashboard form. Raises manage.UserError."""
+    with db.connect() as conn:
+        manage.change_own_password(conn, user_id, current_password, new_password)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def password(body: PasswordChange, user: UserDep) -> Response:
+    """Change your own password (Bearer). Ends all your sessions: every token,
+    including the one that made this call, stops working; log in again."""
+    try:
+        change_password(user.id, body.current_password, body.new_password)
+    except manage.UserError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)

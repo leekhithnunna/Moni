@@ -9,7 +9,7 @@
 #
 # Copies the program to ~/.local/lib/monitor-agent (link in ~/.local/bin), then
 # runs `monitor-agent setup`: server address, browser host for every installed
-# browser, systemd user service. The service then shows the consent notice and
+# browser, systemd user service running the tray app. The tray then shows the consent notice and
 # the login window; nothing is recorded before you accept and log in.
 set -euo pipefail
 

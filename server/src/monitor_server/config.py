@@ -97,3 +97,13 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+
+
+def seed_admin_credentials() -> tuple[str, str] | None:
+    """SEED_ADMIN_USERNAME + SEED_ADMIN_PASSWORD from server/.env (never in source).
+    Read only by `python -m monitor_server.db`; None unless both are set."""
+    username = os.getenv("SEED_ADMIN_USERNAME", "").strip()
+    password = os.getenv("SEED_ADMIN_PASSWORD", "")
+    if username and password:
+        return username, password
+    return None

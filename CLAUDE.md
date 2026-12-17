@@ -15,6 +15,7 @@
   - Phase 3 — Browser tabs (Chromium): **DONE**
   - Phase 4 — Terminal: **DONE**
   - Phase 5 — Polish & deploy: **DONE** (5A deploy & ops, 5B CSV + charts)
+  - Phase 6 — Tray, notifications, admin & installers (final): **DONE**
 
 ## 1. Project overview
 
@@ -174,7 +175,8 @@ Monitor/
       __init__.py
       config.py
       db.py                # schema init + migrations + first admin
-      manage.py            # user admin CLI (add-user, set-password, set-role)
+      manage.py            # user admin CLI (add-user, set-password, set-role,
+                           # force-logout); last-admin guard; seed_admin
       models.py
       auth.py              # hashing, JWT issue/verify, role checks
       deps.py              # FastAPI deps (current_user, require_admin, dashboard_form_admin)
@@ -184,7 +186,7 @@ Monitor/
         routes_auth.py     # POST /auth/login, /auth/logout
         routes_ingest.py   # POST /events  (upsert)
         routes_events.py   # GET /api/events, /api/users (role-scoped)
-        routes_admin.py    # POST /api/users/{id}/revoke (admin force-logout)
+        routes_admin.py    # POST /api/users, /{id}/role, /{id}/revoke (admin)
         routes_export.py   # GET /api/export/events.csv, totals.csv (role-scoped)
       web/
         app.py             # FastAPI app factory + dashboard routes
@@ -211,6 +213,10 @@ Monitor/
       consent.py           # first-run consent gate (+ --withdraw)
       net.py               # the one httpx client factory (TLS verify + MONITOR_CA_FILE)
       gui.py               # tkinter consent/login dialogs for --background mode
+      login_flow.py        # consent + login dialogs flow (`login --gui`)
+      tray.py              # pystray tray app: states, menu, supervises collector
+      notify.py            # notify(): Windows toast / macOS UN / notify-send
+      assets/              # icon.png (tray) + icon.ico (exe, setup.exe)
       collector/
         __init__.py
         base.py            # provider protocols, make_providers(), agent_instance()
@@ -317,7 +323,8 @@ CREATE TABLE agent_state (
   username     TEXT,
   token        TEXT,                  -- JWT; cleared on logout
   consented    INTEGER NOT NULL DEFAULT 0,
-  consented_at TEXT
+  consented_at TEXT,
+  paused       INTEGER NOT NULL DEFAULT 0   -- tray Pause; a new login resets it (v6)
 );
 ```
 
@@ -337,6 +344,17 @@ an update made mid-upload is never lost.
   - `admin`: may pass a specific `user_id` or omit it to get all users.
 - `GET /api/users` — **admin only**; lists users (+ `active_sessions`, `last_seen`)
   for the admin dashboard.
+- `POST /api/users` — **admin only**, Bearer: `{username, password, role?,
+  display_name?}` → 201 `{user_id, username, role}`; 400 bad name/weak password,
+  409 name taken. Usernames: lowercase `a-z 0-9 _ . @ + -` (emails allowed).
+- `POST /api/users/{id}/role` — **admin only**, Bearer: `{role: user|admin}`;
+  404 unknown id; **409 when it would demote the last admin** (checked inside the
+  same UPDATE, so concurrent demotions can't both pass). CLI: `manage set-role NAME
+  admin|user` (same guard). There is no delete-user feature (so the "never delete
+  the last admin" rule holds trivially; add the same guard if one is ever built).
+- `POST /auth/password` — any role, Bearer: `{current_password, new_password}` →
+  204; 400 wrong current / weak / unchanged. Argon2 re-hash, then **every session
+  of that user ends** (agents + dashboard): all their tokens are revoked.
 - `POST /api/users/{id}/revoke` — **admin only**, Bearer: force-logout = close all
   of that user's open sessions (agents + dashboard) → `{user_id, username,
   sessions_ended}`; 404 for an unknown id. CLI: `manage force-logout NAME`.
@@ -362,12 +380,24 @@ an update made mid-upload is never lost.
   JWT, HttpOnly, SameSite=Strict) authenticates **GET/HEAD only** on `/api`; API
   writes need a Bearer token. Dashboard sessions have no device and cannot upload
   events.
-  - **The single documented exception** to the read-only cookie rule is
-    `POST /dashboard/force-logout` (user-approved, Phase 5A): admin only, and it
-    needs the session cookie **plus** a per-session CSRF token
-    (`deps.dashboard_form_admin`, `auth.csrf_token`). It is a dashboard route, not
-    `/api`; every `/api` write still requires a Bearer token. (`POST /logout` only
-    ends the caller's own session.) Do not add other cookie writes without asking.
+  - **Documented exceptions** to the read-only cookie rule — dashboard form routes
+    (not `/api`), each needing the session cookie **plus** the per-session CSRF
+    token (`auth.csrf_token`):
+    - `POST /dashboard/force-logout` (Phase 5A) — admin (`deps.dashboard_form_admin`).
+    - `POST /dashboard/users` (create) and `POST /dashboard/users/{id}/role`
+      (promote/demote, last-admin guard) — admin (`dashboard_form_admin`); the
+      Users page is `GET /dashboard/users` (non-admins are redirected).
+    - `POST /account/password` — any signed-in user, for themselves
+      (`deps.dashboard_form_user`); needs the current password; on success every
+      session ends, the cookie is cleared → `/login?changed=1`.
+    The last three were approved with the final phase (the user asked for a Users
+    page and a change-password form). Every `/api` write still requires a Bearer
+    token; `POST /logout` only ends the caller's own session. Do not add other
+    cookie writes without asking.
+  - Admin dashboard: user picker + all users' totals, charts, events, sites and a
+    "Terminal commands" card (`source=terminal`), Accounts card (force-logout) and
+    the Users page; a top nav (`_topbar.html`): Dashboard · Users (admin) ·
+    Password · Sign out.
 - HTTPS: `python -m monitor_server.web.app` serves TLS when `SSL_CERTFILE` and
   `SSL_KEYFILE` are both set (one alone or a missing file = refuse to start).
   Behind Caddy/cloudflared, `X-Forwarded-Proto` is trusted from
@@ -483,6 +513,42 @@ Build strictly in order; don't start a phase until the previous one runs.
     library, no CDN, CSP unchanged): focus time per day (`/api/daily`), time per app,
     time per site; top 10 + Other, hover/focus tooltips, light/dark tokens.
 
+- **Phase 6 — Tray, notifications, admin & installers (final): DONE.**
+  - **Tray** (`tray.py`, pystray + Pillow): `monitor-agent run` = the tray (the
+    normal way); `run --headless` = the old console collector (also what the tray
+    runs as its child, with `MONITOR_TRAY_CHILD=1`, which skips the collector's own
+    dialogs). The tray records nothing itself: it supervises the collector
+    (restart 30 s after a crash; a clean exit 0 = `run --stop`/`service stop` → the
+    tray quits too) and reads/writes the shared `agent_state` (consent, login,
+    `paused`). States: logged-out (or consent needed) / recording / paused; icon
+    dot gray / green / amber. Menu: status line, Log in… (logged out), Pause ↔
+    Resume, Log out, Open dashboard, Quit Monitor. Login/consent dialogs run in a
+    `login --gui` child (macOS main-thread rule); exit 0 in, 1 not, 2 declined,
+    3 no GUI. One tray per buffer DB (lock `<TOKEN_STORE>.tray`). No tray possible
+    (no display / no backend) → falls back to headless. Logs: `tray.log` next to
+    `AGENT_LOG`.
+  - **Pause** = `agent_state.paused` (buffer v6) checked in `gate.decide_recording`
+    (collector **and** browser host; even `--force`); a new login starts unpaused.
+  - **Notifications** (`notify.notify(title, msg)`, never raises, False when no
+    backend): Windows = the tray icon's balloon/toast, else a hidden PowerShell
+    WinRT toast; macOS = UserNotifications (pyobjc) inside the .app, else
+    `osascript`; Linux = `notify-send`. Sent by the tray on every transition:
+    login/resume → "Monitoring started"; pause/logout → "Monitoring paused";
+    session ended without the user (expiry, password change, admin revoke) →
+    "Please log in again"; no consent → "Consent needed".
+  - **Auto-start**: the at-sign-in service starts the tray (`run --background`;
+    `service install --headless` / `install_agent_task.ps1 -Headless` = bare
+    collector). A logged-out tray opens consent + login at once; a logged-in tray
+    starts recording with a notification. Still consent-first: nothing is recorded
+    before consent + login, and Pause / Log out stop it within one poll.
+  - **Admin**: first admin from `SEED_ADMIN_USERNAME` / `SEED_ADMIN_PASSWORD`
+    (server/.env, never in source) via `python -m monitor_server.db`, created only
+    if absent (never reset). Users page + API + `manage set-role` (last-admin
+    guard); change-my-password API + dashboard form (revokes every token).
+  - **Installers**: Windows `setup.exe` (Inno Setup 6, per-user, icon) + zip; mac
+    .dmg / linux tarball scripts updated (built on those OSes only). Every setup:
+    server address → consent → login → tray running + starts at every sign-in.
+
 ## 11. Running & testing
 
 ```powershell
@@ -495,6 +561,7 @@ pip install -r requirements.txt
 python -m monitor_server.db                 # init DB + first admin (prompts)
 python -m monitor_server.web.app            # WEB_HOST/WEB_PORT; HTTPS when SSL_* set
 python -m monitor_server.manage force-logout alice
+python -m monitor_server.manage set-role alice admin   # or user; last admin is kept
 
 # ----- AGENT (each participant's machine) -----
 cd "L:\My Drive\Monitor\agent"
@@ -505,6 +572,8 @@ python -m monitor_agent.collector.loop --force    # record without login (testin
 python -m monitor_agent.collector.loop --report   # recent buffered events as a table
 .\scripts\install_agent_task.ps1                  # background at sign-in (-Stop/-Status/-Uninstall)
 python -m monitor_agent --help                    # the single CLI (= frozen monitor-agent)
+python -m monitor_agent run                       # the tray app (normal way)
+python -m monitor_agent run --headless            # console collector, no tray
 
 # ----- PACKAGES (each on its own OS; outputs land outside Drive) -----
 .\packaging\build_windows.ps1 [-DryRun]           # zip + install.cmd (+ Inno setup.exe)
@@ -561,6 +630,8 @@ SSL_CERTFILE=                   # both set = HTTPS (scripts/make_dev_cert.py for
 SSL_KEYFILE=
 FORWARDED_ALLOW_IPS=127.0.0.1   # proxies trusted for X-Forwarded-Proto
 EXPORT_MAX_ROWS=100000          # most event rows per CSV export
+SEED_ADMIN_USERNAME=            # e.g. admin@gmail.com; created by `python -m monitor_server.db`
+SEED_ADMIN_PASSWORD=            # only if absent; never committed; change it after first login
 ```
 Agent (`agent/.env`):
 ```

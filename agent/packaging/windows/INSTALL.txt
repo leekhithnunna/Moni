@@ -7,6 +7,10 @@ were given. The server's admin can see your activity. Nothing is recorded until
 you accept the notice and log in, and nothing while you are logged out.
 
 Install (no admin rights needed)
+  Easiest: double-click monitor-agent-<version>-windows-setup.exe if you were
+  sent it ("Windows protected your PC" > More info > Run anyway), click
+  through, and leave "Set up the agent now" ticked. Then continue at step 4.
+  Or, from the zip:
   1. Right-click the zip > Properties > tick "Unblock" > OK  (optional, fewer warnings)
   2. Extract the whole zip (right-click > Extract All).
   3. Double-click install.cmd.
@@ -16,7 +20,11 @@ Install (no admin rights needed)
   4. Enter the server address you were given (and the ca.pem file, only if you
      were sent one), then read the notice, click "I agree" and log in.
 
-It starts by itself at every sign-in.
+When you have logged in, recording starts at once and Windows shows
+"Monitoring started". The Monitor icon sits in the system tray (click the ^
+arrow next to the clock if it is hidden). Green dot = recording, amber =
+paused, gray = logged out. Its menu: Pause / Resume recording, Log out,
+Log in, Open dashboard, Quit. It starts by itself at every sign-in.
 
 Browser tabs (optional): the installer already connected the agent to your
 browsers; you only load the extension from the "extension" folder of this zip.
@@ -33,4 +41,8 @@ Commands (in PowerShell):
 
 Remove: Settings > Apps > Installed apps > Monitor Agent > Uninstall.
 To also withdraw consent and delete your data:
-  powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Monitor\install.ps1" -Uninstall -RemoveData
+  - installed with setup.exe: first run
+      & "$env:LOCALAPPDATA\Programs\Monitor\monitor-agent.exe" consent --withdraw
+    then uninstall as above, then delete the folder %LOCALAPPDATA%\Monitor
+  - installed from the zip:
+      powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Monitor\install.ps1" -Uninstall -RemoveData

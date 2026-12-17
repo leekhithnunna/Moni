@@ -22,6 +22,8 @@ from pathlib import Path
 APP_NAME = "Monitor"
 # The Windows build ships a second, windowless copy for Task Scheduler (no console flash).
 WINDOWLESS_SUFFIX = "w"
+# Set by the tray for the collector it runs: the tray owns the dialogs and notifications.
+TRAY_CHILD_ENV = "MONITOR_TRAY_CHILD"
 
 
 def is_frozen() -> bool:

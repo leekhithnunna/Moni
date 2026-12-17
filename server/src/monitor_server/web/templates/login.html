@@ -5,6 +5,7 @@
   <form class="card login-card" method="post" action="/login">
     <h1>Monitor</h1>
     <p class="muted">Sign in to see your activity.</p>
+    {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <label>Username
       <input name="username" autocomplete="username" required maxlength="64"

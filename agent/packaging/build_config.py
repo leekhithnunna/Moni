@@ -19,6 +19,11 @@ PACKAGING = Path(__file__).resolve().parent
 AGENT = PACKAGING.parent
 SPEC = PACKAGING / "monitor_agent.spec"
 ENTRY = PACKAGING / "entry.py"
+ASSETS = AGENT / "src" / "monitor_agent" / "assets"  # tray icon, bundled as data
+ICON_PNG = ASSETS / "icon.png"
+ICON_ICO = ASSETS / "icon.ico"  # Windows exe + setup.exe icon
+# Data folders shipped inside the frozen app: (source dir, destination in bundle).
+DATAS = [(str(ASSETS), "monitor_agent/assets")]
 
 NAME = "monitor-agent"  # console program / CLI name
 WINDOWLESS_NAME = "monitor-agentw"  # Windows: same program, no console window
@@ -31,6 +36,11 @@ COMMON_HIDDEN = [
     "tkinter.ttk",
     "tkinter.filedialog",
     "tkinter.messagebox",
+    # Tray (pystray picks its backend at runtime) + icon drawing.
+    "pystray",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
 ]
 PLATFORM_HIDDEN: dict[str, list[str]] = {
     "win32": [
@@ -41,14 +51,14 @@ PLATFORM_HIDDEN: dict[str, list[str]] = {
         "win32process",
         "pywintypes",
     ],
-    "darwin": ["AppKit", "Quartz", "Foundation", "objc"],
+    "darwin": ["AppKit", "Quartz", "Foundation", "objc", "UserNotifications"],
     "linux": ["Xlib", "Xlib.display", "Xlib.ext.screensaver", "Xlib.error"],
 }
 # Packages whose submodules are loaded dynamically, so PyInstaller can't see them.
 COLLECT_SUBMODULES: dict[str, list[str]] = {
-    "win32": ["monitor_agent"],
-    "darwin": ["monitor_agent"],
-    "linux": ["monitor_agent", "Xlib"],
+    "win32": ["monitor_agent", "pystray"],
+    "darwin": ["monitor_agent", "pystray"],
+    "linux": ["monitor_agent", "pystray", "Xlib"],
 }
 EXCLUDES = ["pytest", "_pytest", "black", "ruff", "setuptools", "pip", "IPython"]
 

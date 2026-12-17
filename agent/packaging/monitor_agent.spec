@@ -18,6 +18,7 @@ a = Analysis(  # noqa: F821
     [str(bc.ENTRY)],
     pathex=[str(bc.AGENT / "src")],
     hiddenimports=hidden,
+    datas=bc.DATAS,
     excludes=bc.EXCLUDES,
     noarchive=False,
 )
@@ -43,6 +44,7 @@ elif FAMILY == "win32":
         exclude_binaries=True,
         name=bc.NAME,
         console=True,
+        icon=str(bc.ICON_ICO),
         upx=False,
     )
     windowless_exe = EXE(  # noqa: F821
@@ -51,6 +53,7 @@ elif FAMILY == "win32":
         exclude_binaries=True,
         name=bc.WINDOWLESS_NAME,
         console=False,
+        icon=str(bc.ICON_ICO),
         upx=False,
     )
     coll = COLLECT(  # noqa: F821
@@ -70,6 +73,7 @@ else:  # darwin
     app = BUNDLE(  # noqa: F821
         coll,
         name=f"{bc.APP_NAME}.app",
+        icon=str(bc.ICON_PNG),  # PyInstaller converts it to .icns (needs Pillow)
         bundle_identifier=bc.BUNDLE_ID,
         version=bc.version(),
         info_plist={

@@ -4,7 +4,7 @@
     python -m monitor_server.manage add-user carol --admin
     python -m monitor_server.manage list-users
     python -m monitor_server.manage set-password alice
-    python -m monitor_server.manage set-role alice admin
+    python -m monitor_server.manage set-role alice admin        # or: user (never the last admin)
     python -m monitor_server.manage force-logout alice          # revoke every login
 
 Add --password-stdin to read the password from stdin instead of prompting.
@@ -24,7 +24,8 @@ from monitor_server import auth, config, db
 
 log = logging.getLogger(__name__)
 
-_USERNAME_RE = re.compile(r"^[a-z0-9_.-]{1,64}$")
+# Plain names or email-style logins (admin@example.com).
+_USERNAME_RE = re.compile(r"^[a-z0-9_.@+-]{1,64}$")
 
 
 class UserError(ValueError):
@@ -38,7 +39,7 @@ def normalize_username(username: str) -> str:
 def validate_username(username: str) -> str:
     name = normalize_username(username)
     if not _USERNAME_RE.match(name):
-        raise UserError("Username: 1-64 chars of a-z, 0-9, '.', '_' or '-'.")
+        raise UserError("Username: 1-64 chars of a-z, 0-9, '.', '_', '-', '@' or '+'.")
     return name
 
 
@@ -133,11 +134,76 @@ def force_logout(conn: sqlite3.Connection, username: str) -> int:
     return revoke_sessions(conn, _require_user(conn, username))
 
 
-def set_role(conn: sqlite3.Connection, username: str, role: str) -> None:
+class LastAdminError(UserError):
+    """Refused: this would leave the server without any admin."""
+
+
+def count_admins(conn: sqlite3.Connection) -> int:
+    return int(
+        conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+    )
+
+
+def set_role_by_id(conn: sqlite3.Connection, user_id: int, role: str) -> sqlite3.Row:
+    """Promote/demote. Never demotes the last remaining admin (checked in the same
+    UPDATE, so two concurrent demotions can't both pass). Returns the user row."""
     if role not in config.ROLES:
         raise UserError(f"Role must be one of {config.ROLES}.")
-    user_id = _require_user(conn, username)
-    conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+    row = conn.execute(
+        "SELECT id, username, role FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if row is None:
+        raise UserError(f"No user with id {user_id}.")
+    if role == "user" and row["role"] == "admin":
+        cur = conn.execute(
+            "UPDATE users SET role = 'user' WHERE id = ? AND "
+            "(SELECT COUNT(*) FROM users WHERE role = 'admin') > 1",
+            (user_id,),
+        )
+        if cur.rowcount == 0:
+            raise LastAdminError(
+                f"'{row['username']}' is the last admin. Promote someone else first."
+            )
+    else:
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+    return conn.execute(
+        "SELECT id, username, role FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+
+
+def set_role(conn: sqlite3.Connection, username: str, role: str) -> None:
+    set_role_by_id(conn, _require_user(conn, username), role)
+
+
+def change_own_password(
+    conn: sqlite3.Connection, user_id: int, current_password: str, new_password: str
+) -> None:
+    """Any user, for themselves: the current password must match. Ends every
+    session of that user (agents + dashboard), revoking their tokens."""
+    row = conn.execute(
+        "SELECT password_hash FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if row is None or not auth.verify_password(row["password_hash"], current_password):
+        raise UserError("Current password is wrong.")
+    validate_password(new_password)
+    if new_password == current_password:
+        raise UserError("Choose a password different from the current one.")
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (auth.hash_password(new_password), user_id),
+    )
+    revoke_sessions(conn, user_id)
+
+
+def seed_admin(conn: sqlite3.Connection, username: str, password: str) -> bool:
+    """Create the admin named in SEED_ADMIN_USERNAME if that user doesn't exist.
+    An existing account is never changed (its password may have been rotated).
+    Returns True if it was created."""
+    name = validate_username(username)
+    if conn.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+        return False
+    create_user(conn, name, password, role="admin")
+    return True
 
 
 def _live_since() -> str:

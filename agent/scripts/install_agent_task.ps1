@@ -3,9 +3,10 @@
   Run the Monitor agent in the background at every Windows sign-in (Task Scheduler).
 
 .DESCRIPTION
-  Registers a per-user task "Monitor Agent" that starts
-      pythonw -m monitor_agent.collector.loop --background
-  when YOU sign in: no console window, no admin rights needed, and only for
+  Registers a per-user task "Monitor Agent" that starts the tray app
+      pythonw -m monitor_agent run --background
+  (or, with -Headless, the bare collector: pythonw -m monitor_agent.collector.loop
+  --background) when YOU sign in: no console window, no admin rights needed, and only for
   your own Windows account.
 
   The consent gate still applies. On the first run a window shows the full
@@ -25,6 +26,7 @@ param(
     [Parameter(ParameterSetName = 'Stop')][switch]$Stop,
     [Parameter(ParameterSetName = 'Status')][switch]$Status,
     [Parameter(ParameterSetName = 'Install')][switch]$NoStart,
+    [Parameter(ParameterSetName = 'Install')][switch]$Headless,
     # Folder holding the agent venv (default: %LOCALAPPDATA%\Monitor\venvs\agent).
     [string]$Venv = (Join-Path $env:LOCALAPPDATA 'Monitor\venvs\agent')
 )
@@ -86,7 +88,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$action = New-ScheduledTaskAction -Execute $PythonW -Argument "-m $Module --background" -WorkingDirectory $AgentDir
+$taskArgs = if ($Headless) { "-m $Module --background" } else { '-m monitor_agent run --background' }
+$action = New-ScheduledTaskAction -Execute $PythonW -Argument $taskArgs -WorkingDirectory $AgentDir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 # Interactive + Limited: runs only in your own session, without admin rights,
 # so the consent/login windows appear on your desktop.

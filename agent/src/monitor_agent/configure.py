@@ -162,6 +162,16 @@ def needs_configuration() -> bool:
 
 
 def configure_console(ask: Callable[[str], str] = input) -> bool:
+    """Ask in the console. False (nothing saved) if cancelled or stdin is closed."""
+    try:
+        return _configure_console(ask)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        print("Cancelled: nothing saved, nothing recorded.")
+        return False
+
+
+def _configure_console(ask: Callable[[str], str]) -> bool:
     current = config.settings.server_url if config.server_url_configured() else ""
     while True:
         hint = f" [{current}]" if current else ""

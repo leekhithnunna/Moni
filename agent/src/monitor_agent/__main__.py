@@ -28,9 +28,13 @@ class Command:
 # Handlers import lazily: the native host must start fast and never load tkinter.
 
 
+HEADLESS_FLAGS = ("--headless", "--stop", "--report", "--force", "-h", "--help")
+
+
 def _run(args: list[str], prog: str) -> None:
+    """`run` = the tray app (the normal way); `run --headless` = the console
+    collector (also what the tray runs as its child)."""
     from monitor_agent import configure
-    from monitor_agent.collector import loop
 
     stopping_or_reporting = any(
         a in ("--stop", "--report", "-h", "--help") for a in args
@@ -38,6 +42,24 @@ def _run(args: list[str], prog: str) -> None:
     background = "--background" in args or sys.stderr is None or sys.stdin is None
     if not stopping_or_reporting and not configure.ensure_configured(background):
         return  # first-run setup cancelled: nothing configured, nothing recorded
+    if any(a in HEADLESS_FLAGS for a in args):
+        _headless(args, prog)
+        return
+    from monitor_agent import tray
+
+    try:
+        code = tray.run(verbose="-v" in args or "--verbose" in args)
+    except tray.TrayUnavailable as exc:
+        print(f"No tray available ({exc}); running without one.", file=sys.stderr)
+        _headless([*args, "--headless"], prog)
+        return
+    if code:
+        raise SystemExit(code)
+
+
+def _headless(args: list[str], prog: str) -> None:
+    from monitor_agent.collector import loop
+
     loop.main(args, prog=prog)
 
 
@@ -69,7 +91,16 @@ def _auth(action: str) -> Callable[[list[str], str], None]:
     def handler(args: list[str], prog: str) -> None:
         from monitor_agent import auth, configure
 
-        if action == "login" and not configure.ensure_configured(background=False):
+        if action == "login" and "--gui" in args:
+            from monitor_agent import login_flow
+
+            raise SystemExit(login_flow.main())  # the tray's consent + login window
+        asking_help = "-h" in args or "--help" in args
+        if (
+            action == "login"
+            and not asking_help
+            and not configure.ensure_configured(background=False)
+        ):
             raise SystemExit(1)
         auth.main([action, *args], prog=prog.rsplit(" ", 1)[0])
         if action == "status":
@@ -124,8 +155,8 @@ def _setup(args: list[str], prog: str) -> None:
     parser = argparse.ArgumentParser(
         prog=prog,
         description="First-time setup: server address, browser host, background "
-        "service. The service then shows the consent notice and the login; nothing "
-        "is recorded before both.",
+        "service (the tray app at every sign-in). The tray then shows the consent "
+        "notice and the login; nothing is recorded before both.",
     )
     parser.add_argument("--server-url", help="skip the question (installers pass this)")
     parser.add_argument("--ca-file", type=Path, help="CA for a LAN test server")
@@ -179,8 +210,10 @@ def _setup(args: list[str], prog: str) -> None:
             raise
         _say(
             "Monitor agent is set up and starts at every login.\n\n"
-            "Next, a window shows the consent notice. Nothing is recorded until you "
-            "accept it and log in."
+            "Next, a window shows the consent notice, then the login. Nothing is "
+            "recorded until you accept it and log in. After that the Monitor icon in "
+            "the system tray (menu bar on macOS) shows the state: Pause, Log out and "
+            "Open dashboard are in its menu."
         )
 
 
@@ -191,13 +224,16 @@ def _consent(args: list[str], prog: str) -> None:
 
 
 COMMANDS: dict[str, Command] = {
-    "run": Command("record and sync (default; --background, --report, --stop)", _run),
+    "run": Command(
+        "start the tray app (default); --headless = console agent; --report, --stop",
+        _run,
+    ),
     "setup": Command(
         "first-time setup: configure + register + service install", _setup
     ),
     "configure": Command("set the server address and optional CA file", _configure),
     "login": Command(
-        "log in (shows the consent notice first if needed)", _auth("login")
+        "log in (consent notice first if needed); --gui = in a window", _auth("login")
     ),
     "logout": Command("log out: recording and sync stop", _auth("logout")),
     "status": Command("show server, login state, buffer and folders", _auth("status")),

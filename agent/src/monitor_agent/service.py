@@ -13,9 +13,10 @@
   started with the graphical session (`systemctl --user enable --now`).
 - Windows: calls scripts/install_agent_task.ps1 (Task Scheduler).
 
-All of them run `python -m monitor_agent.collector.loop --background` with the
-agent venv's python (the one running this command), or, in a frozen build,
-`<exe> run --background` with the app folder as working directory: consent + login dialogs on
+All of them start the tray app, `python -m monitor_agent run --background` with
+the agent venv's python (the one running this command) or `<exe> run --background`
+in a frozen build (app folder as working directory); the tray runs the collector.
+`install --headless` starts the bare collector instead (no tray): consent + login dialogs on
 first run, nothing recorded until logged in, log in AGENT_LOG. Both launchd and
 systemd stop with SIGTERM, which the agent handles like Ctrl+C. They restart it
 only after a crash: declining consent exits 0 and stays stopped.
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import dataclasses
 import os
 import plistlib
 import shutil
@@ -56,6 +58,7 @@ class Paths:
     home: Path
     log_dir: Path
     frozen: bool = False
+    headless: bool = False  # True = run the collector without the tray app
 
 
 def default_paths() -> Paths:
@@ -69,10 +72,21 @@ def default_paths() -> Paths:
 
 
 def agent_command(p: Paths, *args: str) -> list[str]:
-    """`<python> -m monitor_agent.collector.loop ARGS`, or `<exe> run ARGS` frozen."""
-    return runtime.launch_command(
-        "run", args, MODULE, frozen=p.frozen, executable=p.python
-    )
+    """The headless collector: `<python> -m monitor_agent.collector.loop ARGS`,
+    or `<exe> run --headless ARGS` frozen (also used for --stop)."""
+    if p.frozen:
+        return [p.python, "run", "--headless", *args]
+    return [p.python, "-m", MODULE, *args]
+
+
+def start_command(p: Paths) -> list[str]:
+    """What the service starts at login: the tray app (which runs the collector),
+    or the bare collector with --headless."""
+    if p.headless:
+        return agent_command(p, "--background")
+    if p.frozen:
+        return [p.python, "run", "--background"]
+    return [p.python, "-m", "monitor_agent", "run", "--background"]
 
 
 # ---------- macOS: launchd ----------
@@ -86,7 +100,7 @@ def launchd_plist(p: Paths) -> bytes:
     return plistlib.dumps(
         {
             "Label": LABEL,
-            "ProgramArguments": agent_command(p, "--background"),
+            "ProgramArguments": start_command(p),
             "WorkingDirectory": str(p.agent_dir),
             "RunAtLoad": True,  # at every login (and when installed)
             # Restart after a crash only; a clean exit (stop, declined consent) stays down.
@@ -117,7 +131,7 @@ def systemd_unit(p: Paths, target: str = "graphical-session.target") -> str:
     def q(value: str) -> str:  # systemd quoting for paths with spaces
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-    exe, *rest = agent_command(p, "--background")
+    exe, *rest = start_command(p)
 
     return f"""[Unit]
 Description=Monitor activity agent (consent-based; records nothing until you log in)
@@ -171,6 +185,7 @@ def install(
                 "XAUTHORITY",
                 "XDG_SESSION_TYPE",
                 "WAYLAND_DISPLAY",
+                "DBUS_SESSION_BUS_ADDRESS",  # tray icon + notifications
             ]
         )
         run(["systemctl", "--user", "daemon-reload"])
@@ -180,7 +195,7 @@ def install(
     elif platform == "win32" and p.frozen:
         _windows_frozen_install(run, p)
     elif platform == "win32":
-        _windows_script(run)
+        _windows_script(run, *(["-Headless"] if p.headless else []))
     else:
         raise SystemExit(f"No background service support on {platform}.")
 
@@ -243,7 +258,7 @@ def windows_task_script(p: Paths) -> str:
         return "'" + value.replace("'", "''") + "'"
 
     exe = runtime.windowless_executable(p.python)  # no console window at sign-in
-    args = " ".join(agent_command(p, "--background")[1:])
+    args = " ".join(start_command(p)[1:])
     return f"""$ErrorActionPreference = 'Stop'
 $user = "$env:USERDOMAIN\\$env:USERNAME"
 $action = New-ScheduledTaskAction -Execute {ps(exe)} -Argument {ps(args)} -WorkingDirectory {ps(str(p.agent_dir))}
@@ -293,6 +308,11 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
         "action", choices=["install", "start", "stop", "status", "uninstall", "show"]
     )
     parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="install: start the collector without the tray app (servers, no tray area)",
+    )
+    parser.add_argument(
         "--target",
         default="graphical-session.target",
         help="Linux: systemd target to start with (default: graphical-session.target; "
@@ -300,6 +320,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     )
     args = parser.parse_args(argv)
     p, platform = default_paths(), sys.platform
+    if args.headless:
+        p = dataclasses.replace(p, headless=True)
     if args.action == "show":
         if platform == "darwin":
             print(launchd_plist(p).decode())

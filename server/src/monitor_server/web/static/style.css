@@ -201,3 +201,16 @@ a.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
   .tip { border: 1px solid CanvasText; }
 }
 @media (max-width: 720px) { .export { margin-left: 0; } }
+
+/* Users + Password pages */
+.brand-link { color: inherit; text-decoration: none; }
+.who a { color: var(--ink-2); text-decoration: none; font-size: 13px; }
+.who a[aria-current="page"], .who a:hover { color: var(--accent); }
+.notice { margin: 0; color: var(--ink); background: var(--accent-track); border-radius: 6px; padding: 8px 12px; }
+.stack-form { display: grid; gap: 12px; max-width: 420px; }
+.stack-form label { display: grid; gap: 4px; color: var(--ink-2); font-size: 13px; }
+.stack-form input, .stack-form select { color: var(--ink); }
+td.actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+td.actions form { margin: 0; }
+.card.narrow { max-width: 520px; }
+.terminal td.cmd { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }

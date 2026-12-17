@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from monitor_server import auth, config, db
+from monitor_server import auth, config, db, manage
 from monitor_server.api import (
     routes_admin,
     routes_auth,
@@ -30,7 +30,13 @@ from monitor_server.api import (
     routes_export,
     routes_ingest,
 )
-from monitor_server.deps import CurrentUser, DashboardAdminDep, user_from_token
+from monitor_server.deps import (
+    CurrentUser,
+    DashboardAdminDep,
+    DashboardUserDep,
+    user_from_token,
+)
+from monitor_server.models import UserCreate
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +101,14 @@ def _add_dashboard_routes(app: FastAPI) -> None:
     def login_page(request: Request) -> Response:
         if _dashboard_user(request) is not None:
             return _redirect("/dashboard")
-        return templates.TemplateResponse(request, "login.html", {"error": None})
+        notice = (
+            "Password changed. Sign in with the new one (and log in again on each agent)."
+            if request.query_params.get("changed")
+            else None
+        )
+        return templates.TemplateResponse(
+            request, "login.html", {"error": None, "notice": notice}
+        )
 
     @app.post("/login", include_in_schema=False)
     def login_submit(
@@ -145,13 +158,162 @@ def _add_dashboard_routes(app: FastAPI) -> None:
 
     @app.post("/dashboard/force-logout", include_in_schema=False)
     def force_logout_submit(
-        admin: DashboardAdminDep, user_id: Annotated[int, Form()]
+        admin: DashboardAdminDep,
+        user_id: Annotated[int, Form()],
+        next_page: Annotated[str, Form(alias="next")] = "",
     ) -> Response:
         result = routes_admin.revoke_user(user_id)
         if result.user_id == admin.id:
             return _redirect("/login")  # the admin just ended their own session too
+        if next_page == "users":
+            n = result.sessions_ended
+            return _users_redirect(
+                notice=f"Force-logged-out {result.username}: {n} login{'' if n == 1 else 's'} ended."
+            )
         query = urlencode({"revoked": result.username, "ended": result.sessions_ended})
         return _redirect(f"/dashboard?{query}")
+
+    # ----- Users page (admin). Documented cookie+CSRF form routes, CLAUDE.md s.8 -----
+
+    def users_page(
+        request: Request,
+        user: CurrentUser,
+        *,
+        error: str | None = None,
+        form: dict[str, str] | None = None,
+        status_code: int = status.HTTP_200_OK,
+    ) -> Response:
+        with db.connect() as conn:
+            users = manage.list_users(conn)
+            admins = manage.count_admins(conn)
+        return templates.TemplateResponse(
+            request,
+            "users.html",
+            {
+                "user": user,
+                "users": users,
+                "admin_count": admins,
+                "csrf": auth.csrf_token(user.session_id),
+                "notice": request.query_params.get("notice"),
+                "error": error or request.query_params.get("error"),
+                "form": form or {},
+                "min_password": config.settings.password_min_length,
+            },
+            status_code=status_code,
+        )
+
+    @app.get("/dashboard/users", response_class=HTMLResponse, include_in_schema=False)
+    def users_get(request: Request) -> Response:
+        user = _dashboard_user(request)
+        if user is None:
+            return _redirect("/login")
+        if not user.is_admin:
+            return _redirect("/dashboard")
+        return users_page(request, user)
+
+    @app.post("/dashboard/users", include_in_schema=False)
+    def users_create(
+        request: Request,
+        admin: DashboardAdminDep,
+        username: Annotated[str, Form(max_length=64)],
+        password: Annotated[str, Form(max_length=256)],
+        role: Annotated[str, Form(max_length=8)] = "user",
+        display_name: Annotated[str, Form(max_length=128)] = "",
+    ) -> Response:
+        form = {"username": username, "display_name": display_name, "role": role}
+        if role not in config.ROLES:
+            return users_page(
+                request, admin, error="Unknown role.", form=form, status_code=400
+            )
+        try:
+            created = routes_admin.create_user(
+                UserCreate(
+                    username=username,
+                    password=password,
+                    role=role,
+                    display_name=display_name.strip() or None,
+                )
+            )
+        except HTTPException as exc:
+            return users_page(
+                request,
+                admin,
+                error=str(exc.detail),
+                form=form,
+                status_code=exc.status_code,
+            )
+        return _users_redirect(notice=f"Created {created.role} '{created.username}'.")
+
+    @app.post("/dashboard/users/{user_id}/role", include_in_schema=False)
+    def users_role(
+        request: Request,
+        user_id: int,
+        admin: DashboardAdminDep,
+        role: Annotated[str, Form(max_length=8)],
+    ) -> Response:
+        if role not in config.ROLES:
+            return users_page(request, admin, error="Unknown role.", status_code=400)
+        try:
+            changed = routes_admin.change_role(user_id, role)
+        except HTTPException as exc:
+            return users_page(
+                request, admin, error=str(exc.detail), status_code=exc.status_code
+            )
+        if changed.user_id == admin.id and changed.role != "admin":
+            return _redirect(
+                "/dashboard"
+            )  # you demoted yourself: no Users page any more
+        return _users_redirect(notice=f"'{changed.username}' is now {changed.role}.")
+
+    # ----- Change your own password (any role; cookie + CSRF + current password) -----
+
+    def password_page(
+        request: Request,
+        user: CurrentUser,
+        error: str | None = None,
+        status_code: int = status.HTTP_200_OK,
+    ) -> Response:
+        return templates.TemplateResponse(
+            request,
+            "password.html",
+            {
+                "user": user,
+                "csrf": auth.csrf_token(user.session_id),
+                "error": error,
+                "min_password": config.settings.password_min_length,
+            },
+            status_code=status_code,
+        )
+
+    @app.get("/account/password", response_class=HTMLResponse, include_in_schema=False)
+    def password_get(request: Request) -> Response:
+        user = _dashboard_user(request)
+        if user is None:
+            return _redirect("/login")
+        return password_page(request, user)
+
+    @app.post("/account/password", include_in_schema=False)
+    def password_post(
+        request: Request,
+        user: DashboardUserDep,
+        current_password: Annotated[str, Form(max_length=256)],
+        new_password: Annotated[str, Form(max_length=256)],
+        repeat_password: Annotated[str, Form(max_length=256)],
+    ) -> Response:
+        if new_password != repeat_password:
+            return password_page(request, user, "The new passwords don't match.", 400)
+        try:
+            routes_auth.change_password(user.id, current_password, new_password)
+        except manage.UserError as exc:
+            return password_page(request, user, str(exc), 400)
+        # Every session ended, this one included: sign in again.
+        response = _redirect("/login?changed=1")
+        response.delete_cookie(auth.SESSION_COOKIE)
+        return response
+
+
+def _users_redirect(**query: str) -> RedirectResponse:
+    return _redirect(f"/dashboard/users?{urlencode(query)}")
 
 
 def create_app() -> FastAPI:

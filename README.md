@@ -21,6 +21,8 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 | 5B | CSV export, charts | done |
 | X-A | macOS / Linux collector + zsh/bash history | done |
 | X-B | macOS / Linux browser host + launchd / systemd background service | done |
+| P | Packages: one CLI, PyInstaller builds, per-OS installers | done |
+| 6 | Tray app, notifications, admin user management, Windows `setup.exe` | done |
 
 ## Install for friends (no Python needed)
 
@@ -32,10 +34,31 @@ connects your browsers, installs the background start-up, and then shows the
 **consent notice** and the **login**. Nothing is recorded before you accept and log
 in, and nothing after you log out.
 
+**What you see afterwards, on every OS:** as soon as you log in, recording starts and
+a notification says **"Monitoring started"**. The **Monitor icon** sits in the
+system tray (Windows: click the **^** next to the clock if it's hidden; macOS: the
+menu bar; Linux: your panel's tray). Its dot shows the state: **green** = recording,
+**amber** = paused, **gray** = logged out. Its menu has **Pause / Resume
+recording**, **Log out**, **Log in…**, **Open dashboard** and **Quit Monitor**.
+Pausing or logging out stops recording at once and notifies "Monitoring paused".
+If your login ends without you (it expired, you changed your password, or the admin
+ended it), you get "Please log in again". It all starts by itself at every sign-in.
+
 These builds aren't signed with paid certificates, so Windows and macOS warn the
 first time. That's expected; the steps below say exactly what to click.
 
-### Windows (`monitor-agent-<version>-windows-x64.zip`)
+### Windows (`monitor-agent-<version>-windows-setup.exe`)
+
+1. Double-click the setup file. **"Windows protected your PC"** (SmartScreen) →
+   **More info** → **Run anyway**.
+2. Click **Install** (no admin rights; it goes to `%LOCALAPPDATA%\Programs\Monitor`),
+   keep **"Set up the agent now"** ticked and click **Finish**.
+3. Enter the server address (and `ca.pem` only if you were sent one). Then the
+   notice: **I agree**, then log in. The tray icon turns green.
+
+Remove it in **Settings → Apps → Installed apps → Monitor Agent**.
+
+### Windows, from the zip (`monitor-agent-<version>-windows-x64.zip`)
 
 1. Optional, fewer warnings: right-click the zip → **Properties** → tick **Unblock** → OK.
 2. Right-click → **Extract All**, open the folder, double-click **`install.cmd`**.
@@ -99,7 +122,7 @@ somewhere permanent first:
 
 | To… | Command |
 |---|---|
-| pause / resume | `monitor-agent logout` / `monitor-agent login` |
+| pause / resume | tray menu **Pause / Resume recording** (or `monitor-agent logout` / `login`) |
 | stop / start the background agent | `monitor-agent service stop` / `start` |
 | change the server | `monitor-agent configure` |
 | withdraw consent | `monitor-agent consent --withdraw` |
@@ -113,12 +136,21 @@ everything and prints the steps without building.
 
 | OS | Command (in `agent/`) | Output |
 |---|---|---|
-| Windows | `.\packaging\build_windows.ps1` | `%LOCALAPPDATA%\Monitor\build\monitor-agent-<v>-windows-x64.zip` (+ `-setup.exe` if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed) |
+| Windows | `.\packaging\build_windows.ps1` | `%LOCALAPPDATA%\Monitor\build\monitor-agent-<v>-windows-setup.exe` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install --id JRSoftware.InnoSetup -e --scope user`) and `…-windows-x64.zip` |
 | macOS | `./packaging/build_macos.sh` | `~/Library/Caches/monitor-build/monitor-agent-<v>-macos-<arch>.dmg` |
 | Linux | `./packaging/build_linux.sh` | `~/.cache/monitor-build/monitor-agent-<v>-linux-<arch>.tar.gz` |
 
 - `python packaging/check_build.py --platform <win32|darwin|linux>` checks the spec,
-  installer files, versions and the fixed extension ID without building.
+  installer files, versions, the fixed extension ID, the tray icon and that
+  pystray / Pillow (and, on macOS, pyobjc UserNotifications) are listed, without
+  building.
+- **macOS** (on a Mac, Xcode command-line tools + python.org Python 3.11+):
+  `git clone https://github.com/leekhithnunna/Moni.git && cd Moni/agent &&
+  ./packaging/build_macos.sh` → the `.dmg` above. Build once per architecture
+  (arm64 on Apple Silicon, x86_64 on Intel).
+- **Linux** (on the oldest distro you support, with `python3-venv` and
+  `python3-tk`): `git clone … && cd Moni/agent && ./packaging/build_linux.sh` →
+  the tarball (program + `install.sh` + `extension/`).
 - Windows ships two programs in one folder: `monitor-agent.exe` (console: commands
   and the browser host, which needs stdin) and `monitor-agentw.exe` (no window: the
   sign-in task). If a host is ever started without a console, it falls back to the
@@ -300,6 +332,10 @@ python -m venv $env:LOCALAPPDATA\Monitor\venvs\server
 & $env:LOCALAPPDATA\Monitor\venvs\server\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env   # then set JWT_SECRET and SESSION_SECRET (see below)
+# First admin, from server\.env (never in the code): set
+#   SEED_ADMIN_USERNAME=admin@gmail.com
+#   SEED_ADMIN_PASSWORD=<a strong password, at least 8 characters>
+python -m monitor_server.db   # creates that admin if it doesn't exist yet
 
 # Agent (in a new terminal)
 cd "L:\My Drive\Monitor\agent"
@@ -723,7 +759,16 @@ Browse to <http://127.0.0.1:8000> and sign in.
 
 - **User:** their own focus time, idle time, time by app, and the event list.
 - **Admin:** also a **User** picker (one user, or All users), a **Time by user** table,
-  and **Accounts**: each user's active logins and last-seen time, with a **Force logout** button.
+  a **Terminal commands** card, and **Accounts**: each user's active logins and
+  last-seen time, with a **Force logout** button.
+- **Users** (admin, top bar): every account with role, active logins and last seen;
+  **Make admin / Make user** (the last admin can never be demoted), **Force logout**,
+  and **Add user** (username, which may be an email, password, role). The same from
+  the command line: `python -m monitor_server.manage set-role NAME admin|user`, and
+  over the API (Bearer, admin only): `POST /api/users`, `POST /api/users/{id}/role`.
+- **Password** (everyone, top bar): change your own password. It needs the current
+  one, and afterwards every login of yours ends (dashboard and agents), so log in again
+  with the new password. The seeded admin should do this right after the first sign-in.
 - **Filters:** date range (Today / 7 days / 30 days, or pick dates), source, and
   **Visible-window apps only**. That toggle hides process events for background
   helpers: it keeps only apps the agent saw with a visible window, or whose

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import os
 import shutil
 import sqlite3
 import ssl
@@ -29,7 +30,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from monitor_agent import auth, buffer, consent, net, sync
+from monitor_agent import auth, buffer, consent, login_flow, net, sync
 from monitor_agent.collector.base import (
     ActiveWindowProvider,
     IdleProvider,
@@ -44,6 +45,7 @@ from monitor_agent.config import settings
 from monitor_agent.gate import RecordingDecision, decide_recording
 from monitor_agent.ingest import shell_history
 from monitor_agent.redact import redact
+from monitor_agent.runtime import TRAY_CHILD_ENV
 
 log = logging.getLogger(__name__)
 
@@ -292,35 +294,24 @@ def build_collector(
     )
 
 
-def _try_login(username: str, password: str) -> str | None:
-    """For the login dialog: None on success, else the message to show."""
-    if not username or not password:
-        return "Enter your username and password."
-    try:
-        auth.login(username, password)
-    except auth.AuthError as exc:
-        return str(exc)
-    log.info("Logged in as %s.", username.lower())
-    return None
+_try_login = login_flow.try_login  # kept for callers/tests
 
 
 def _background_gate() -> None:
-    """No console (Task Scheduler / pythonw): consent and login through dialogs.
+    """No console (service / pythonw): consent and login through dialogs.
 
-    Declining or closing a dialog leaves the agent unconsented or logged out,
-    and the normal gate below then records nothing.
+    Declining the notice exits 0 (the service won't restart and re-ask); closing
+    the login leaves the agent logged out, and the gate then records nothing.
+    Under the tray (MONITOR_TRAY_CHILD=1) the tray shows these dialogs instead.
     """
-    from monitor_agent import gui  # tkinter only when actually needed
+    if os.environ.get(TRAY_CHILD_ENV):
+        return
+    from monitor_agent import gui
 
     try:
-        if not consent.has_consented():
-            if not gui.ask_consent(consent.NOTICE):
-                log.info("Consent declined in the dialog: nothing will be recorded.")
-                raise SystemExit(0)  # exit 0: Task Scheduler won't restart and re-ask
-            buffer.set_consent(True)
-            log.info("Consent recorded.")
-        if auth.current_session() is None:
-            gui.ask_login(buffer.get_state()["username"], _try_login)
+        login_flow.gui_consent_and_login()
+    except login_flow.ConsentDeclined:
+        raise SystemExit(0) from None
     except gui.GuiUnavailable as exc:
         log.error("Can't open the consent/login window (%s).", exc)
 
@@ -584,6 +575,12 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
         "--background",
         action="store_true",
         help="no console (Task Scheduler/pythonw): dialogs for consent+login, log to AGENT_LOG",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="no tray icon (this is always the case here; `monitor-agent run` without "
+        "it starts the tray app)",
     )
     parser.add_argument(
         "--stop",

@@ -73,6 +73,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE ingest_offsets ADD COLUMN since TEXT;
     """,
+    # v6: paused = the logged-in user paused recording from the tray. Like a
+    # logout for recording (the gate says no), but the login and syncing stay.
+    """
+    ALTER TABLE agent_state ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 SYNC_PENDING, SYNC_DONE, SYNC_REJECTED = 0, 1, -1
@@ -311,9 +316,20 @@ def set_logged_in(username: str, token: str, db_path: Path | None = None) -> Non
     """Store the (already protected) token and mark the agent logged in."""
     with connect(db_path) as conn:
         conn.execute(
-            "UPDATE agent_state SET is_logged_in = 1, username = ?, token = ? WHERE id = 1",
+            "UPDATE agent_state SET is_logged_in = 1, username = ?, token = ?, paused = 0 "
+            "WHERE id = 1",
             (username, token),
         )
+
+
+def set_paused(paused: bool, db_path: Path | None = None) -> None:
+    """Tray Pause/Resume. A new login always starts unpaused."""
+    with connect(db_path) as conn:
+        conn.execute("UPDATE agent_state SET paused = ? WHERE id = 1", (int(paused),))
+
+
+def is_paused(db_path: Path | None = None) -> bool:
+    return bool(get_state(db_path).get("paused"))
 
 
 def set_logged_out(db_path: Path | None = None) -> None:

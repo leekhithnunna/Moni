@@ -55,6 +55,19 @@ def check(platform: str, *, imports: bool | None = None) -> list[str]:
         if not (bc.PACKAGING / rel).is_file():
             problems.append(f"missing packaging/{rel}")
 
+    for icon in (bc.ICON_PNG, bc.ICON_ICO):
+        if not icon.is_file():
+            problems.append(f"missing icon src/monitor_agent/assets/{icon.name}")
+    spec_src = bc.SPEC.read_text(encoding="utf-8") if bc.SPEC.is_file() else ""
+    if "datas=bc.DATAS" not in spec_src:
+        problems.append("spec does not bundle bc.DATAS (tray icon)")
+    reqs = (bc.AGENT / "requirements.txt").read_text(encoding="utf-8").lower()
+    for dep in ("pystray", "pillow"):
+        if dep not in reqs:
+            problems.append(f"requirements.txt does not list {dep}")
+    if family == "darwin" and "pyobjc-framework-usernotifications" not in reqs:
+        problems.append("requirements.txt lacks pyobjc-framework-UserNotifications")
+
     build_reqs = bc.AGENT / "requirements-build.txt"
     if build_reqs.is_file() and "pyinstaller" not in build_reqs.read_text().lower():
         problems.append("requirements-build.txt does not list pyinstaller")

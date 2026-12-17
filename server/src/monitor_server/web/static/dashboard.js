@@ -192,6 +192,27 @@ function appendEvents(rows) {
   $("#more").hidden = rows.length < PAGE_SIZE;
 }
 
+// Terminal commands for the chosen user/range (point events: no duration).
+const TERMINAL_ROWS = 100;
+
+function renderTerminal(rows) {
+  const tbody = $("#terminal-table tbody");
+  tbody.replaceChildren();
+  if (!rows.length) {
+    emptyRow(tbody, IS_ADMIN ? 5 : 4, "No terminal commands in this range.");
+    return;
+  }
+  for (const e of rows) {
+    const tr = el("tr");
+    tr.appendChild(el("td", fmtTime(e.start_ts), "time"));
+    if (IS_ADMIN) tr.appendChild(el("td", e.username));
+    tr.appendChild(el("td", e.device_name || "–"));
+    tr.appendChild(el("td", (e.extra && e.extra.shell) || e.app_name || "–"));
+    tr.appendChild(el("td", e.title || "", "cmd"));
+    tbody.appendChild(tr);
+  }
+}
+
 // ---------- charts (plain HTML/CSS: no library, no third-party requests) ----------
 // One series per chart in the accent color; values and labels stay in text inks.
 // Every mark has a hover/focus tooltip; the tables and CSV are the data view.
@@ -369,13 +390,17 @@ async function loadAll() {
     const dailyParams = baseParams();
     dailyParams.set("source", "window");
     dailyParams.set("tz_offset", String(-new Date().getTimezoneOffset()));
-    const [apps, appCount, focus, idle, sites, daily] = await Promise.all([
+    const termParams = baseParams();
+    termParams.set("source", "terminal");
+    termParams.set("limit", String(TERMINAL_ROWS));
+    const [apps, appCount, focus, idle, sites, daily, terminal] = await Promise.all([
       totals({ source: appSource, group_by: appGroup, limit: "50" }),
       totals({ source: "window", group_by: "app", limit: "1000" }),
       totals({ source: "window", group_by: "user" }),
       totals({ source: "idle", group_by: "user" }),
       totals({ source: "browser", group_by: "domain", limit: "200" }),
       api("/api/daily", dailyParams),
+      api("/api/events", termParams),
       loadEvents(token),
     ]);
     if (token !== state.loadToken) return;
@@ -386,6 +411,7 @@ async function loadAll() {
     renderBarChart($("#chart-sites"),
       sites.map((r) => ({ label: r.domain || "(browser page)", value: r.total_sec })), "browsing");
     renderDailyChart($("#chart-daily"), daily);
+    renderTerminal(terminal);
     if (IS_ADMIN) renderUsers(focus, idle);
     setStatus(`${state.notice}Updated ${new Date().toLocaleTimeString()}`);
     state.notice = "";

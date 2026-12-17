@@ -28,11 +28,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\monitor-agent.exe
+SetupIconFile=..\..\src\monitor_agent\assets\icon.ico
 UninstallDisplayName=Monitor Agent
 CloseApplications=no
 
 [Messages]
-WelcomeLabel2=This installs the Monitor agent for your Windows account.%n%nAfter installing, you will be asked for the server address, then shown a notice explaining what is recorded and that the server's admin can see it. Nothing is recorded until you accept that notice and log in.
+WelcomeLabel2=This installs the Monitor agent for your Windows account.%n%nAfter installing, you will be asked for the server address, then shown a notice explaining what is recorded and that the server's admin can see it. Nothing is recorded until you accept that notice and log in.%n%nThen the Monitor icon appears in the system tray (click the ^ arrow if it is hidden): it shows whether recording is on, and its menu has Pause, Log out and Open dashboard.
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -40,8 +41,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Run]
 ; Stop an older running copy before files are replaced is handled in [Code].
 ; setup = server address (window), browser host for every installed browser,
-; at-sign-in task; the task then shows consent + login.
-Filename: "{app}\monitor-agentw.exe"; Parameters: "setup"; Description: "Set up the agent now (server address, consent, login)"; Flags: postinstall nowait
+; at-sign-in task running the tray app; the tray then shows consent + login.
+Filename: "{app}\monitor-agentw.exe"; Parameters: "setup"; Description: "Set up the agent now (server address, consent, login)"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 Filename: "{app}\monitor-agent.exe"; Parameters: "service uninstall"; Flags: runhidden; RunOnceId: "RemoveTask"

@@ -13,6 +13,9 @@ monitor-agent = "monitor_agent.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+monitor_agent = ["assets/*.png", "assets/*.ico"]
+
 [tool.black]
 line-length = 100
 

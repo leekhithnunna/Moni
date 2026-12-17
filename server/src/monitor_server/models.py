@@ -128,3 +128,25 @@ class DailyOut(BaseModel):
     day: str
     total_sec: int
     events: int
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+    role: Role = "user"
+    display_name: str | None = Field(default=None, max_length=128)
+
+
+class RoleChange(BaseModel):
+    role: Role
+
+
+class UserRoleOut(BaseModel):
+    user_id: int
+    username: str
+    role: Role
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)

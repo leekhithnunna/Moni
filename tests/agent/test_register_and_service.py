@@ -221,7 +221,18 @@ def test_launchd_plist_runs_background_agent_and_stops_cleanly(tmp_path):
     p = paths(tmp_path)
     plist = plistlib.loads(service.launchd_plist(p))
     assert plist["Label"] == "com.monitor.agent"
+    # Default: the tray app (which supervises the headless collector).
     assert plist["ProgramArguments"] == [
+        "/opt/venv/bin/python",
+        "-m",
+        "monitor_agent",
+        "run",
+        "--background",
+    ]
+    headless = plistlib.loads(
+        service.launchd_plist(dataclasses.replace(p, headless=True))
+    )
+    assert headless["ProgramArguments"] == [
         "/opt/venv/bin/python",
         "-m",
         "monitor_agent.collector.loop",
@@ -240,9 +251,11 @@ def test_systemd_unit_runs_background_agent_and_stops_cleanly(tmp_path):
         paths(tmp_path), agent_dir=PurePosixPath("/home/me/Monitor agent")
     )
     unit = service.systemd_unit(p)
+    assert 'ExecStart="/opt/venv/bin/python" -m monitor_agent run --background' in unit
+    headless = service.systemd_unit(dataclasses.replace(p, headless=True))
     assert (
         'ExecStart="/opt/venv/bin/python" -m monitor_agent.collector.loop --background'
-        in unit
+        in headless
     )
     assert 'WorkingDirectory="/home/me/Monitor agent"' in unit  # quoted: has a space
     assert "KillSignal=SIGTERM" in unit and "Restart=on-failure" in unit
@@ -259,6 +272,8 @@ def test_linux_install_and_uninstall(tmp_path, monkeypatch):
     unit = tmp_path / "cfg/systemd/user/monitor-agent.service"
     assert unit.read_text() == service.systemd_unit(p)
     assert ["systemctl", "--user", "daemon-reload"] in run.calls
+    imported = next(c for c in run.calls if "import-environment" in c)
+    assert "DBUS_SESSION_BUS_ADDRESS" in imported  # tray + notifications need the bus
     assert [
         "systemctl",
         "--user",
