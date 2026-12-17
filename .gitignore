@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Secrets / local config (commit only .env.example)
+.env
+*.pem
+*.key
+
+# Local data: server DB, agent buffer + stored token
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Logs (native host log lives under data/, this catches strays)
+*.log
+
+# pytest temp dirs that Google Drive sometimes leaves behind
+pytest-cache-files-*/

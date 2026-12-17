@@ -1,0 +1,12 @@
+# Installs the monitor_agent package itself (src/ layout) in editable mode.
+-e .
+
+psutil>=5.9
+pywin32>=306; sys_platform == "win32"
+httpx>=0.27
+python-dotenv>=1.0
+
+# dev / test
+pytest>=8.0
+ruff>=0.4
+black>=24.0
