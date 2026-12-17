@@ -52,11 +52,22 @@ HOST_NAME = "com.monitor.agent"
 MAX_MESSAGE_BYTES = 1024 * 1024  # anything larger is not a tab update
 _MAX_TITLE_CHARS = 1024
 _MAX_CLOCK_SKEW = timedelta(seconds=60)
+# Process names (lower-case) of browser main processes on Windows, macOS, Linux.
 _KNOWN_BROWSERS = {
     "chrome.exe": "chrome",
     "msedge.exe": "edge",
     "brave.exe": "brave",
     "firefox.exe": "firefox",
+    "google chrome": "chrome",
+    "chrome": "chrome",
+    "microsoft edge": "edge",
+    "msedge": "edge",
+    "brave browser": "brave",
+    "brave": "brave",
+    "chromium": "chromium",
+    "chromium-browser": "chromium",
+    "firefox": "firefox",
+    "firefox-bin": "firefox",
 }
 _BROWSER_NAMES = set(_KNOWN_BROWSERS.values()) | {"chromium"}
 
@@ -327,11 +338,13 @@ def _binary_stdin() -> BinaryIO:
 
 
 def build_tracker() -> BrowserTracker:
-    idle_provider: IdleProvider | None = None
-    if sys.platform == "win32":
-        from monitor_agent.collector.idle import WindowsIdleProvider
+    # Same idle source as the collector on every OS (none on Wayland).
+    from monitor_agent.collector.base import make_providers
 
-        idle_provider = WindowsIdleProvider()
+    providers = make_providers()
+    for notice in providers.notices:
+        log.info("%s", notice)
+    idle_provider: IdleProvider | None = providers.idle
     return BrowserTracker(
         sink=BufferSink(),
         gate=decide_recording,

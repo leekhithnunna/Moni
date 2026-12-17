@@ -15,20 +15,31 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 | 0 | Scaffold, schemas | done |
 | 1 | Windows collector → local buffer | done |
 | 2 | Server, auth, roles, sync, dashboard | done |
-| 3 | Browser tabs: Chrome, Edge, Brave (MV3 extension + native host) | done |
+| 3 | Browser tabs: Chrome, Edge, Brave, Firefox (extension + native host) | done |
 | 4 | PowerShell history with secret redaction | done |
 | 5A | HTTPS, background agent (Task Scheduler), admin force-logout, install guide | done |
 | 5B | CSV export, charts | done |
+| X-A | macOS / Linux collector + zsh/bash history | done |
+| X-B | macOS / Linux browser host + launchd / systemd background service | done |
 
 ## Join as a participant (install guide)
 
-For friends whose activity will be logged. You need Windows, [Python 3.11+](https://www.python.org/downloads/)
-(tick **Add python.exe to PATH**) and [Git](https://git-scm.com/download/win).
-From the person running the server, get three things: the **server address**
-(`https://…`), your **username and password**, and, only for a LAN test server,
-a file called **`ca.pem`**.
+For friends whose activity will be logged. From the person running the server, get
+three things: the **server address** (`https://…`), your **username and password**,
+and, only for a LAN test server, a file called **`ca.pem`**. Then follow the section
+for your system. Every system works the same way: the agent shows a notice first,
+records **nothing** until you accept it and log in, and stops recording when you log
+out.
 
-Open **PowerShell** and paste one block at a time.
+Browser tabs are optional. For them, load the extension first (see
+[Browser tabs](#browser-tabs-chrome-edge-brave-firefox)) and note its 32-letter
+**extension ID** (Chrome/Edge/Brave; Firefox needs no ID).
+
+### Windows
+
+You need [Python 3.11+](https://www.python.org/downloads/) (tick **Add python.exe to
+PATH**) and [Git](https://git-scm.com/download/win). Open **PowerShell** and paste one
+block at a time.
 
 ```powershell
 # 1. Get the code into a normal folder (not Google Drive or OneDrive)
@@ -53,8 +64,7 @@ If PowerShell says running scripts is disabled, run
 ```
 
 ```powershell
-# 4. Optional, for browser tabs: load extension\chromium in your browser and copy
-#    its ID (see "Browser tabs" below), then
+# 4. Optional, browser tabs (add -Firefox for Firefox)
 .\scripts\register_native_host.ps1 -ExtensionId <the 32-letter id>
 ```
 
@@ -67,9 +77,6 @@ python -m monitor_agent.collector.loop
 .\scripts\install_agent_task.ps1
 ```
 
-You can see your own activity at the server address in a browser. The admin can see
-it too: that's what the notice you accepted says.
-
 | To… | Run (in `agent\`, venv active) |
 |---|---|
 | pause recording | `python -m monitor_agent.auth logout` |
@@ -77,6 +84,99 @@ it too: that's what the notice you accepted says.
 | stop the background agent | `.\scripts\install_agent_task.ps1 -Stop` |
 | remove it completely | `.\scripts\install_agent_task.ps1 -Uninstall`, then `python -m monitor_agent.consent --withdraw` |
 | check it | `.\scripts\install_agent_task.ps1 -Status` and `data\logs\agent.log` |
+
+### macOS
+
+You need Python 3.11+ **from [python.org](https://www.python.org/downloads/macos/)**
+(it includes the Tk toolkit the login window uses; with Homebrew Python, also run
+`brew install python-tk`) and Git (`xcode-select --install`). Open **Terminal**.
+
+```bash
+# 1–2. Code + Python environment
+git clone https://github.com/leekhithnunna/Moni.git ~/Monitor
+cd ~/Monitor/agent
+python3 -m venv ~/.local/share/monitor/venvs/agent
+source ~/.local/share/monitor/venvs/agent/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+
+# 3. Point the agent at the server
+sed -i '' 's|^MONITOR_SERVER_URL=.*|MONITOR_SERVER_URL=https://monitor.example.com|' .env
+# LAN test server only (ca.pem saved in this folder):
+sed -i '' 's|^MONITOR_CA_FILE=.*|MONITOR_CA_FILE=./ca.pem|' .env
+
+# 4. Optional, browser tabs: writes the host manifest for every browser you have
+python -m monitor_agent.ingest.register_host --extension-id <the 32-letter id> --firefox
+
+# 5. First run: notice -> "I agree" -> log in; Ctrl+C once it says "Recording as <you>"
+python -m monitor_agent.collector.loop
+
+# 6. Background: a launchd agent that starts at every login
+python -m monitor_agent.service install
+```
+
+**Window titles need Screen Recording permission.** Without it the agent records
+which app is focused but not its window title (it never captures the screen; this is
+only how macOS gates reading titles). Open **System Settings → Privacy & Security →
+Screen Recording** and turn on your terminal app for step 5. The background agent is
+run by Python itself, so after step 6 add the venv's Python there too: click **+**,
+press **⌘⇧G**, and paste the path printed by `python -c "import sys,os;
+print(os.path.realpath(sys.executable))"`. Then `python -m monitor_agent.service stop`
+and `start` so it takes effect.
+
+### Linux
+
+You need Python 3.11+, venv, Tk and Git, e.g. on Debian/Ubuntu:
+`sudo apt install python3 python3-venv python3-tk git`
+(Fedora: `sudo dnf install python3 python3-tkinter git`). Open a terminal.
+
+```bash
+# 1–2. Code + Python environment
+git clone https://github.com/leekhithnunna/Moni.git ~/Monitor
+cd ~/Monitor/agent
+python3 -m venv ~/.local/share/monitor/venvs/agent
+source ~/.local/share/monitor/venvs/agent/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+
+# 3. Point the agent at the server
+sed -i 's|^MONITOR_SERVER_URL=.*|MONITOR_SERVER_URL=https://monitor.example.com|' .env
+# LAN test server only (ca.pem saved in this folder):
+sed -i 's|^MONITOR_CA_FILE=.*|MONITOR_CA_FILE=./ca.pem|' .env
+
+# 4. Optional, browser tabs: writes the host manifest for every browser you have
+python -m monitor_agent.ingest.register_host --extension-id <the 32-letter id> --firefox
+
+# 5. First run: notice -> "I agree" -> log in; Ctrl+C once it says "Recording as <you>"
+python -m monitor_agent.collector.loop
+
+# 6. Background: a systemd user service that starts with your desktop session
+python -m monitor_agent.service install
+```
+
+- **Focus time and window titles need an X11 session.** On Wayland (the default on most
+  GNOME/KDE desktops) the agent records running apps and shell history only, and
+  says so in its log. Check with `echo $XDG_SESSION_TYPE`; pick an "on Xorg" session
+  at the login screen to record windows too.
+- **Snap or Flatpak browsers** (e.g. Ubuntu's Firefox snap, Flathub Chrome) are
+  sandboxed and don't read manifests from your home folder, so tabs won't be
+  recorded from them. Use the distribution's `.deb`/`.rpm` browser instead.
+- If your desktop doesn't start `graphical-session.target` (some minimal window
+  managers), install with `python -m monitor_agent.service install --target default.target`.
+
+### Everyday commands on macOS and Linux
+
+| To… | Run (in `~/Monitor/agent`, venv active) |
+|---|---|
+| pause recording | `python -m monitor_agent.auth logout` |
+| resume | `python -m monitor_agent.auth login` |
+| stop the background agent (graceful) | `python -m monitor_agent.service stop` |
+| start it again | `python -m monitor_agent.service start` |
+| check it | `python -m monitor_agent.service status` and `data/logs/agent.log` |
+| remove it completely | `python -m monitor_agent.service uninstall`, `python -m monitor_agent.ingest.register_host --uninstall`, then `python -m monitor_agent.consent --withdraw` |
+
+On every system you can see your own activity at the server address in a browser.
+The admin can see it too: that's what the notice you accepted says.
 
 The rest of this README is for whoever runs the server.
 
@@ -234,9 +334,10 @@ DB: a second copy exits straight away.
 ## Run the agent on macOS or Linux
 
 The same agent runs on macOS and Linux (Python 3.11+). It records the focused app
-and window title, idle time, running apps and zsh/bash history. Background
-services and browser-host registration for these systems come next; for now, run
-it in a terminal.
+and window title, idle time, running apps, zsh/bash history and (with the extension)
+browser tabs. The step-by-step install, including the background service and
+browser-host registration, is in the [install guide](#join-as-a-participant-install-guide);
+this section explains what each OS allows.
 
 ```bash
 git clone https://github.com/leekhithnunna/Moni.git ~/Monitor
@@ -251,6 +352,28 @@ python -m monitor_agent.collector.loop --report   # check what it recorded
 
 Stop it with Ctrl+C, or `python -m monitor_agent.collector.loop --stop` from
 another terminal (the agent handles SIGTERM like Ctrl+C).
+
+**Background service** (`python -m monitor_agent.service install|start|stop|status|uninstall|show`):
+
+| | macOS | Linux |
+|---|---|---|
+| file | `~/Library/LaunchAgents/com.monitor.agent.plist` | `~/.config/systemd/user/monitor-agent.service` |
+| starts | at login (`RunAtLoad`, GUI session only) | with `graphical-session.target` |
+| stop | `launchctl bootout` → SIGTERM | `systemctl --user stop` → SIGTERM |
+| restarts | only after a crash, at most once a minute | only after a crash (`Restart=on-failure`, 60 s) |
+
+Both run `python -m monitor_agent.collector.loop --background`: the consent and login
+windows appear on first start, declining exits cleanly (and the service stays
+stopped), and SIGTERM closes open events and does a final sync. `show` prints the
+file without installing it.
+
+**Browser host** (`python -m monitor_agent.ingest.register_host`): writes a small
+launcher script and a `com.monitor.agent.json` manifest into each installed
+browser's `NativeMessagingHosts` folder (`~/Library/Application Support/…` on
+macOS, `~/.config/…` and `~/.mozilla/native-messaging-hosts` on Linux). Options:
+`--extension-id ID` (repeat for several), `--firefox`, `--browser NAME` to force one,
+`--list` to preview, `--uninstall`. It works on Windows too (writes the HKCU keys),
+equivalent to `register_native_host.ps1`.
 
 **macOS: allow window titles.** macOS hides other apps' window titles until the
 program reading them has **Screen Recording** permission. On the first run the agent

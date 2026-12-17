@@ -108,8 +108,9 @@ folder (user's choice). To keep SQLite safe there:
 - Config via `.env` (`python-dotenv`) in both `server/` and `agent/`; paths
   resolve relative to each package root so commands work from any folder.
 
-Agent OS support: **Windows** (full), **macOS** and **Linux/X11** (collector +
-shell history; background services and host registration are Part B). OS code
+Agent OS support: **Windows** (full), **macOS** and **Linux/X11** (collector,
+shell history, browser host via `register_host.py`, launchd / systemd user service
+via `service.py`). OS code
 sits behind the provider protocols in `collector/base.py`; `make_providers()`
 picks the adapter by `sys.platform` at runtime, and the loop is platform-neutral.
 OS deps use environment markers in agent/requirements.txt (pywin32 / pyobjc-framework-Quartz / python-xlib).
@@ -221,6 +222,9 @@ Monitor/
       ingest/
         shell_history.py   # Phase 4
         native_host.py     # browser native-messaging host -> source='browser'
+        host_manifest.py   # manifest JSON (allowed_origins / allowed_extensions)
+        register_host.py   # cross-platform host registration (dirs / HKCU)
+      service.py           # background runner: launchd / systemd user / Task Scheduler
     scripts/
       register_native_host.ps1   # Phase 3
       install_agent_task.ps1     # Task Scheduler at-logon task (-Stop/-Status/-Uninstall)
@@ -418,7 +422,14 @@ Build strictly in order; don't start a phase until the previous one runs.
   (default on) and `TERMINAL_HISTORY_PATH` in agent/.env. bash/zsh are stubs.
 - **Cross-platform agent (split A/B).**
   - **A — collector + shell history on macOS/Linux: DONE** (see section 12).
-  - **B — host registration + background services (launchd / systemd user): NEXT.**
+  - **B — host registration + background services: DONE.** `ingest/register_host.py`
+    (cross-platform; writes launcher + `com.monitor.agent.json` into each installed
+    browser's NativeMessagingHosts dir on mac/linux, HKCU keys on Windows; `--firefox`,
+    `--list`, `--uninstall`). `service.py install|start|stop|status|uninstall|show`:
+    launchd agent `~/Library/LaunchAgents/com.monitor.agent.plist` (RunAtLoad, Aqua,
+    KeepAlive only on failure) / systemd user unit `monitor-agent.service`
+    (graphical-session.target, SIGTERM stop, Restart=on-failure); Windows delegates
+    to `install_agent_task.ps1`. Both run `loop --background`.
 - **Phase 5 — Polish & deploy (split 5A/5B).**
   - **5A — deploy & ops: DONE.** Server TLS switch (`SSL_CERTFILE`/`SSL_KEYFILE`,
     `scripts/make_dev_cert.py` local CA; README: Caddy + Let's Encrypt or
@@ -488,6 +499,9 @@ macOS / Linux (Part A):
   start (buffer v5 `ingest_offsets.since`) are dropped.
 - Single instance + `--stop`: flock on `<TOKEN_STORE>.lock` + SIGTERM.
 - Token at rest is unencrypted off Windows (no DPAPI) — a known gap.
+- Background (Part B): under launchd the Screen Recording grant must go to the
+  venv's real Python binary, not the terminal. Linux needs `python3-tk` for the
+  dialogs; snap/flatpak browsers ignore home-dir host manifests.
 
 ## 13. Config keys (.env)
 
