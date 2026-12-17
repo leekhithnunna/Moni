@@ -18,7 +18,7 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 | 3 | Browser tabs: Chrome, Edge, Brave (MV3 extension + native host) | done |
 | 4 | PowerShell history with secret redaction | done |
 | 5A | HTTPS, background agent (Task Scheduler), admin force-logout, install guide | done |
-| 5B | CSV export, charts | next |
+| 5B | CSV export, charts | done |
 
 ## Join as a participant (install guide)
 
@@ -382,8 +382,28 @@ Browse to <http://127.0.0.1:8000> and sign in.
   helpers: it keeps only apps the agent saw with a visible window, or whose
   window the user focused.
 
+- **Charts:** **Focus time per day** (one column per local day; *Show as table*
+  under it), **Time per app** (focused windows) and **Time per site** (active browser
+  tab), each top 10 with the rest folded into *Other*. Hover or tab to a bar for its
+  exact value. They follow the User and date filters, and the light/dark setting of
+  your system.
+- **CSV:** **Events CSV** downloads the event list with the current filters (user,
+  dates, source, visible-window toggle). **Totals CSV** downloads time by app and
+  time by site, per user, for the selected dates. A user only ever gets their own
+  rows; an admin gets the picked user, or everyone. Cells that start with `=`, `+`,
+  `-` or `@` get a leading `'`, so spreadsheet apps can't run them as formulas.
+
 All dashboard data comes from the role-scoped `/api` endpoints, so the page can't
-show more than the API allows.
+show more than the API allows. The charts are drawn by the dashboard's own script
+(no chart library or CDN), so the page loads nothing from other sites.
+
+The same data from a script, with a Bearer token:
+
+```powershell
+curl.exe -s -o events.csv "http://127.0.0.1:8000/api/export/events.csv?from=2026-12-01T00:00:00Z" -H "Authorization: Bearer $token"
+curl.exe -s -o totals.csv "http://127.0.0.1:8000/api/export/totals.csv" -H "Authorization: Bearer $token"
+curl.exe -s "http://127.0.0.1:8000/api/daily?tz_offset=330" -H "Authorization: Bearer $token"   # per local day (UTC+5:30)
+```
 
 ## Check that events arrive (curl)
 

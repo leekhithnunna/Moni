@@ -38,6 +38,12 @@
     <label class="check" title="Hide process events for apps that have never had a window in focus (background helpers)">
       <input type="checkbox" id="f-visible" checked> Visible-window apps only
     </label>
+    <div class="export" role="group" aria-label="Download CSV">
+      <a class="button" id="dl-events" href="/api/export/events.csv" download
+         title="The event list with the current filters (user, dates, source)">Events CSV</a>
+      <a class="button" id="dl-totals" href="/api/export/totals.csv" download
+         title="Time by app and time by site, per user, for the selected dates">Totals CSV</a>
+    </div>
   </section>
 
   <p id="status" class="status" role="status" aria-live="polite"></p>
@@ -47,6 +53,29 @@
     <div class="card tile"><div class="tile-label">Idle time</div><div class="tile-value" id="t-idle">–</div></div>
     <div class="card tile"><div class="tile-label">Apps used</div><div class="tile-value" id="t-apps">–</div></div>
     <div class="card tile"><div class="tile-label">Window switches</div><div class="tile-value" id="t-switches">–</div></div>
+  </section>
+
+  <section class="card" aria-labelledby="daily-title">
+    <h2 id="daily-title">Focus time per day</h2>
+    <div class="chart" id="chart-daily" role="img" aria-label="Focus time per day"></div>
+    <details class="chart-table">
+      <summary>Show as table</summary>
+      <table class="totals" id="daily-table">
+        <thead><tr><th>Day</th><th class="num">Focus time</th><th class="num">Window switches</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Time per app <span class="h-note">focused windows, top 10</span></h2>
+      <div class="chart" id="chart-apps" role="img" aria-label="Time per app"></div>
+    </div>
+    <div class="card">
+      <h2>Time per site <span class="h-note">active browser tab, top 10</span></h2>
+      <div class="chart" id="chart-sites" role="img" aria-label="Time per site"></div>
+    </div>
   </section>
 
   <section class="grid2">
@@ -95,5 +124,6 @@
     <button type="button" id="more" class="ghost" hidden>Load more</button>
   </section>
 </main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="/static/dashboard.js" defer></script>
 {% endblock %}

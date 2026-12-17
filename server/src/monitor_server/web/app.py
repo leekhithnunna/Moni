@@ -23,7 +23,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from monitor_server import auth, config, db
-from monitor_server.api import routes_admin, routes_auth, routes_events, routes_ingest
+from monitor_server.api import (
+    routes_admin,
+    routes_auth,
+    routes_events,
+    routes_export,
+    routes_ingest,
+)
 from monitor_server.deps import CurrentUser, DashboardAdminDep, user_from_token
 
 log = logging.getLogger(__name__)
@@ -154,6 +160,7 @@ def create_app() -> FastAPI:
     app.include_router(routes_ingest.router)
     app.include_router(routes_events.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_export.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     _add_dashboard_routes(app)
 

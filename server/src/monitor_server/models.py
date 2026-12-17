@@ -120,3 +120,11 @@ class TotalOut(BaseModel):
     domain: str | None = None
     total_sec: int
     events: int
+
+
+class DailyOut(BaseModel):
+    """Summed duration for one local calendar day (YYYY-MM-DD)."""
+
+    day: str
+    total_sec: int
+    events: int

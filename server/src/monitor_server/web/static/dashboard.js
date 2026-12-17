@@ -192,6 +192,153 @@ function appendEvents(rows) {
   $("#more").hidden = rows.length < PAGE_SIZE;
 }
 
+// ---------- charts (plain HTML/CSS: no library, no third-party requests) ----------
+// One series per chart in the accent color; values and labels stay in text inks.
+// Every mark has a hover/focus tooltip; the tables and CSV are the data view.
+
+const TOP_N = 10;
+
+function tipShow(target, text, x, y) {
+  const tip = $("#tip");
+  tip.textContent = text;
+  tip.hidden = false;
+  const r = target.getBoundingClientRect();
+  const px = x ?? r.left + r.width / 2;
+  const py = y ?? r.top;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = `${Math.min(Math.max(8, px - w / 2), window.innerWidth - w - 8)}px`;
+  tip.style.top = `${py - h - 10 < 8 ? py + 16 : py - h - 10}px`;
+}
+function tipHide() { $("#tip").hidden = true; }
+
+function withTip(node, text) {
+  node.tabIndex = 0;
+  node.setAttribute("aria-label", text);
+  node.addEventListener("pointermove", (ev) => tipShow(node, text, ev.clientX, ev.clientY));
+  node.addEventListener("pointerleave", tipHide);
+  node.addEventListener("focus", () => tipShow(node, text));
+  node.addEventListener("blur", tipHide);
+  return node;
+}
+
+function chartEmpty(box, text) {
+  box.replaceChildren(el("p", text, "chart-empty"));
+  box.setAttribute("aria-label", text);
+}
+
+// Ranked horizontal bars: top N, the rest folded into one "Other" row.
+function renderBarChart(box, rows, what) {
+  rows = rows.filter((r) => r.value > 0);
+  if (!rows.length) return chartEmpty(box, `No ${what} time in this range.`);
+  const total = rows.reduce((a, r) => a + r.value, 0);
+  let shown = rows.slice(0, TOP_N);
+  if (rows.length > TOP_N) {
+    const rest = rows.slice(TOP_N);
+    shown = [...shown, {
+      label: `Other (${rest.length} more)`, value: rest.reduce((a, r) => a + r.value, 0), other: true,
+    }];
+  }
+  const max = Math.max(...shown.map((r) => r.value));
+  const list = el("div", null, "hbars");
+  for (const r of shown) {
+    const pct = Math.round((100 * r.value) / total);
+    const row = withTip(el("div", null, r.other ? "hbar other" : "hbar"),
+      `${r.label}: ${fmtDuration(r.value)} (${pct}% of ${what} time)`);
+    const label = el("span", r.label, "hbar-label");
+    const track = el("span", null, "hbar-track");
+    const fill = el("span", null, "hbar-fill");
+    fill.style.width = `${Math.max(0.5, (100 * r.value) / max).toFixed(2)}%`;
+    track.appendChild(fill);
+    row.append(label, track, el("span", fmtDuration(r.value), "hbar-value"));
+    list.appendChild(row);
+  }
+  box.replaceChildren(list);
+  box.setAttribute("aria-label",
+    `${what} time by ${shown.length} items; largest ${shown[0].label} ${fmtDuration(shown[0].value)}`);
+}
+
+// Days between two local YYYY-MM-DD dates, inclusive.
+function dayRange(first, last) {
+  const out = [];
+  const d = localMidnight(first), end = localMidnight(last);
+  for (let i = 0; d <= end && i < 400; i++) {
+    out.push(ymd(d));
+    d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+
+function niceMax(sec) {
+  const steps = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400];
+  for (const s of steps) if (sec <= s * 2) return s * 2;
+  return Math.ceil(sec / 86400) * 86400;
+}
+
+function fmtDay(day, withWeekday) {
+  const d = localMidnight(day);
+  return d.toLocaleDateString(undefined, withWeekday
+    ? { weekday: "short", month: "short", day: "numeric" }
+    : { month: "short", day: "numeric" });
+}
+
+// Columns per local day, zero-filled across the selected range.
+function renderDailyChart(box, rows) {
+  const byDay = new Map(rows.map((r) => [r.day, r]));
+  const first = $("#f-from").value || (rows[0] && rows[0].day);
+  const last = $("#f-to").value || (rows.length ? rows[rows.length - 1].day : null);
+  const tbody = $("#daily-table tbody");
+  tbody.replaceChildren();
+  if (!first || !last || !rows.length) {
+    emptyRow(tbody, 3, "No activity in this range.");
+    return chartEmpty(box, "No focus time in this range.");
+  }
+  const days = dayRange(first, last);
+  const max = niceMax(Math.max(...rows.map((r) => r.total_sec)));
+  const plot = el("div", null, "cols-plot");
+  for (const frac of [1, 0.5]) {
+    const line = el("div", null, "gridline");
+    line.style.bottom = `${frac * 100}%`;
+    line.appendChild(el("span", fmtDuration(max * frac), "gridlabel"));
+    plot.appendChild(line);
+  }
+  const cols = el("div", null, "cols");
+  const labels = el("div", null, "cols-labels");
+  const every = Math.ceil(days.length / 10);
+  days.forEach((day, i) => {
+    const r = byDay.get(day);
+    const sec = r ? r.total_sec : 0;
+    const col = withTip(el("div", null, "col"),
+      `${fmtDay(day, true)}: ${fmtDuration(sec)} focus, ${r ? r.events : 0} window switches`);
+    const bar = el("span", null, "col-bar");
+    bar.style.height = sec ? `${Math.max(0.8, (100 * sec) / max).toFixed(2)}%` : "0";
+    col.appendChild(bar);
+    cols.appendChild(col);
+    labels.appendChild(el("span", i % every === 0 ? fmtDay(day, false) : "", "col-label"));
+  });
+  plot.appendChild(cols);
+  box.replaceChildren(plot, labels);
+  const total = rows.reduce((a, r) => a + r.total_sec, 0);
+  box.setAttribute("aria-label",
+    `Focus time per day over ${days.length} days, ${fmtDuration(total)} in total`);
+  for (const r of rows) {
+    const tr = el("tr");
+    tr.append(el("td", fmtDay(r.day, true)), el("td", fmtDuration(r.total_sec), "num"),
+      el("td", String(r.events), "num"));
+    tbody.appendChild(tr);
+  }
+}
+
+// ---------- CSV links (same filters as the page; the API scopes them) ----------
+
+function updateExportLinks() {
+  const events = baseParams();
+  if ($("#f-source").value) events.set("source", $("#f-source").value);
+  $("#dl-events").href = `/api/export/events.csv?${events}`;
+  const totalsParams = baseParams();
+  totalsParams.delete("visible_only");
+  $("#dl-totals").href = `/api/export/totals.csv?${totalsParams}`;
+}
+
 function setStatus(text, isError) {
   const s = $("#status");
   s.textContent = text;
@@ -218,16 +365,27 @@ async function loadAll() {
   const appSource = ["process", "browser"].includes(chosen) ? chosen : "window";
   const appGroup = appSource === "browser" ? "domain" : "app";
   try {
-    const [apps, appCount, focus, idle] = await Promise.all([
+    updateExportLinks();
+    const dailyParams = baseParams();
+    dailyParams.set("source", "window");
+    dailyParams.set("tz_offset", String(-new Date().getTimezoneOffset()));
+    const [apps, appCount, focus, idle, sites, daily] = await Promise.all([
       totals({ source: appSource, group_by: appGroup, limit: "50" }),
       totals({ source: "window", group_by: "app", limit: "1000" }),
       totals({ source: "window", group_by: "user" }),
       totals({ source: "idle", group_by: "user" }),
+      totals({ source: "browser", group_by: "domain", limit: "200" }),
+      api("/api/daily", dailyParams),
       loadEvents(token),
     ]);
     if (token !== state.loadToken) return;
     renderApps(apps, appSource);
     renderTiles(focus, idle, appCount);
+    renderBarChart($("#chart-apps"),
+      appCount.map((r) => ({ label: r.app_name || "(unknown)", value: r.total_sec })), "focus");
+    renderBarChart($("#chart-sites"),
+      sites.map((r) => ({ label: r.domain || "(browser page)", value: r.total_sec })), "browsing");
+    renderDailyChart($("#chart-daily"), daily);
     if (IS_ADMIN) renderUsers(focus, idle);
     setStatus(`${state.notice}Updated ${new Date().toLocaleTimeString()}`);
     state.notice = "";

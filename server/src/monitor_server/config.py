@@ -41,6 +41,7 @@ class Settings:
     password_min_length: int
     ingest_max_batch: int
     events_max_limit: int
+    export_max_rows: int
     ssl_certfile: Path | None  # both set = serve HTTPS directly
     ssl_keyfile: Path | None
     forwarded_allow_ips: (
@@ -88,6 +89,7 @@ def load_settings() -> Settings:
         password_min_length=int(os.getenv("PASSWORD_MIN_LENGTH", "8")),
         ingest_max_batch=int(os.getenv("INGEST_MAX_BATCH", "1000")),
         events_max_limit=int(os.getenv("EVENTS_MAX_LIMIT", "5000")),
+        export_max_rows=int(os.getenv("EXPORT_MAX_ROWS", "100000")),
         ssl_certfile=_optional_path("SSL_CERTFILE"),
         ssl_keyfile=_optional_path("SSL_KEYFILE"),
         forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),

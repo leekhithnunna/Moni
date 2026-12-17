@@ -14,7 +14,7 @@
   - Phase 2 — Server + auth + roles + sync + dashboards: **DONE** (2A + 2B)
   - Phase 3 — Browser tabs (Chromium): **DONE**
   - Phase 4 — Terminal: **DONE**
-  - Phase 5 — Polish & deploy: 5A (deploy & ops) **DONE**; 5B (CSV + charts) **NEXT**
+  - Phase 5 — Polish & deploy: **DONE** (5A deploy & ops, 5B CSV + charts)
 
 ## 1. Project overview
 
@@ -181,6 +181,7 @@ Monitor/
         routes_ingest.py   # POST /events  (upsert)
         routes_events.py   # GET /api/events, /api/users (role-scoped)
         routes_admin.py    # POST /api/users/{id}/revoke (admin force-logout)
+        routes_export.py   # GET /api/export/events.csv, totals.csv (role-scoped)
       web/
         app.py             # FastAPI app factory + dashboard routes
         templates/         # login, dashboard (user + admin views)
@@ -326,6 +327,13 @@ an update made mid-upload is never lost.
 - `GET /api/totals?user_id=&from=&to=&source=&group_by=app|user|user_app` — summed
   durations, same role scoping as `/api/events`.
 - `GET /api/me` — the caller's identity.
+- `GET /api/daily?user_id=&from=&to=&source=window&tz_offset=` — summed durations
+  per local day (`tz_offset` = viewer's UTC offset in minutes; an event counts on
+  the day it started). Same role scoping.
+- `GET /api/export/events.csv` (same filters as `/api/events`, up to
+  `EXPORT_MAX_ROWS`) and `GET /api/export/totals.csv` (time by app + time by site,
+  per user) — role-scoped like `/api/events`, built on `scoped_filters`; text cells
+  starting with `= + - @` get a leading `'` (CSV injection).
 - `visible_only=true` (events + totals): drop `process` events unless
   `extra.has_visible_window` is true or the user focused a window of that app.
 - Ingest upsert only moves forward: `end_ts` only to a later end; the
@@ -335,9 +343,13 @@ an update made mid-upload is never lost.
 - Dashboard: `/login`, `/logout`, `/dashboard`. Session cookie (itsdangerous-signed
   JWT, HttpOnly, SameSite=Strict) authenticates **GET/HEAD only** on `/api`; API
   writes need a Bearer token. Dashboard sessions have no device and cannot upload
-  events. The dashboard's own form posts are the only cookie writes: `/logout`, and
-  `POST /dashboard/force-logout` (admin, `deps.dashboard_form_admin`: cookie + a
-  per-session CSRF token from `auth.csrf_token`).
+  events.
+  - **The single documented exception** to the read-only cookie rule is
+    `POST /dashboard/force-logout` (user-approved, Phase 5A): admin only, and it
+    needs the session cookie **plus** a per-session CSRF token
+    (`deps.dashboard_form_admin`, `auth.csrf_token`). It is a dashboard route, not
+    `/api`; every `/api` write still requires a Bearer token. (`POST /logout` only
+    ends the caller's own session.) Do not add other cookie writes without asking.
 - HTTPS: `python -m monitor_server.web.app` serves TLS when `SSL_CERTFILE` and
   `SSL_KEYFILE` are both set (one alone or a missing file = refuse to start).
   Behind Caddy/cloudflared, `X-Forwarded-Proto` is trusted from
@@ -402,8 +414,10 @@ Build strictly in order; don't start a phase until the previous one runs.
     recorded); one agent per buffer DB (named mutex); `--stop` = graceful stop via a
     named event. Admin force-logout: API + CLI + dashboard Accounts card. Friend
     install guide in README.
-  - **5B — dashboard polish: NEXT.** CSV export (role-scoped events + totals),
-    charts (time per app, per site, per day), light/dark.
+  - **5B — dashboard polish: DONE.** Events/Totals CSV links (follow the filters;
+    `/api/export/*.csv`), charts in plain HTML/CSS drawn by dashboard.js (no
+    library, no CDN, CSP unchanged): focus time per day (`/api/daily`), time per app,
+    time per site; top 10 + Other, hover/focus tooltips, light/dark tokens.
 
 ## 11. Running & testing
 
@@ -458,6 +472,7 @@ WEB_PORT=8000
 SSL_CERTFILE=                   # both set = HTTPS (scripts/make_dev_cert.py for LAN)
 SSL_KEYFILE=
 FORWARDED_ALLOW_IPS=127.0.0.1   # proxies trusted for X-Forwarded-Proto
+EXPORT_MAX_ROWS=100000          # most event rows per CSV export
 ```
 Agent (`agent/.env`):
 ```
