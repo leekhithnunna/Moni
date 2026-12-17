@@ -175,12 +175,8 @@ def test_missing_file_is_fine(db, tmp_path):
     assert run(source, db) == 0
 
 
-def test_no_source_and_stubs():
+def test_no_source_records_nothing():
     assert sh.ingest(None, LOGGED_IN) == 0
-    with pytest.raises(NotImplementedError):
-        sh.bash_history().parse(b"ls\n")
-    with pytest.raises(NotImplementedError):
-        sh.zsh_history().parse(b"ls\n")
 
 
 @pytest.mark.parametrize(

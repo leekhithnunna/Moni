@@ -67,6 +67,12 @@ MIGRATIONS: list[str] = [
       updated_at TEXT NOT NULL
     );
     """,
+    # v5: since = when the current tracking run started (ISO UTC). History lines
+    # that carry their own timestamp (zsh/bash) older than this are skipped:
+    # they were typed before recording started.
+    """
+    ALTER TABLE ingest_offsets ADD COLUMN since TEXT;
+    """,
 ]
 
 SYNC_PENDING, SYNC_DONE, SYNC_REJECTED = 0, 1, -1
@@ -211,33 +217,42 @@ class IngestOffset:
     offset: int
     tail_hash: str | None  # sha256 of the bytes just before offset (never the bytes)
     active: bool
+    since: str | None = None  # ISO UTC start of the current tracking run
 
 
 def get_ingest_offset(source: str, db_path: Path | None = None) -> IngestOffset | None:
     with connect(db_path) as conn:
         row = conn.execute(
-            "SELECT source, path, offset, tail_hash, active FROM ingest_offsets WHERE source = ?",
+            "SELECT source, path, offset, tail_hash, active, since "
+            "FROM ingest_offsets WHERE source = ?",
             (source,),
         ).fetchone()
     if row is None:
         return None
     return IngestOffset(
-        row["source"], row["path"], row["offset"], row["tail_hash"], bool(row["active"])
+        row["source"],
+        row["path"],
+        row["offset"],
+        row["tail_hash"],
+        bool(row["active"]),
+        row["since"],
     )
 
 
 def _save_offset(conn: sqlite3.Connection, state: IngestOffset) -> None:
     conn.execute(
-        "INSERT INTO ingest_offsets (source, path, offset, tail_hash, active, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET path = excluded.path, "
-        "offset = excluded.offset, tail_hash = excluded.tail_hash, active = excluded.active, "
-        "updated_at = excluded.updated_at",
+        "INSERT INTO ingest_offsets "
+        "(source, path, offset, tail_hash, active, since, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET "
+        "path = excluded.path, offset = excluded.offset, tail_hash = excluded.tail_hash, "
+        "active = excluded.active, since = excluded.since, updated_at = excluded.updated_at",
         (
             state.source,
             state.path,
             state.offset,
             state.tail_hash,
             int(state.active),
+            state.since,
             _now(),
         ),
     )

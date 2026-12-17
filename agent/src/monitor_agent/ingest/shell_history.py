@@ -6,11 +6,20 @@ Windows PowerShell: PSReadLine appends every command to
 calls ingest() about every SYNC_INTERVAL seconds. Each new command becomes one
 source='terminal' event, with secrets redacted before it's stored.
 
-LIMITATION: the history file has no timestamps. start_ts is the time the agent
-read the command, so it can be up to one SYNC_INTERVAL later than when it was
-typed. Commands read together share a start_ts; extra.seq keeps their order.
-end_ts/duration_sec are always null (point events). extra.time = "ingested"
-marks this on every event.
+macOS/Linux: ~/.zsh_history and ~/.bash_history (both are watched).
+- zsh with EXTENDED_HISTORY writes ": <epoch>:<elapsed>;<command>"; that epoch
+  becomes start_ts (extra.time = "history"). Multi-line commands end each line
+  but the last with a backslash. zsh "metafies" some bytes; they are decoded.
+- bash with HISTTIMEFORMAT set writes "#<epoch>" before each command; same.
+- bash appends to its file only when a shell exits (unless PROMPT_COMMAND runs
+  `history -a`), so commands can arrive late. Commands whose own timestamp is
+  older than the start of the current tracking run are dropped: they were typed
+  before recording started.
+
+Times: PowerShell's file, and zsh/bash without timestamps, have no times. Then
+start_ts is the time the agent read the command, up to one SYNC_INTERVAL late,
+and extra.time = "ingested". Commands read together share a start_ts; extra.seq
+keeps their order. end_ts/duration_sec are always null (point events).
 
 Reading rules (no duplicates, nothing from outside a recording session):
 - A per-file byte offset is kept in the buffer DB (ingest_offsets), and only
@@ -26,7 +35,6 @@ Reading rules (no duplicates, nothing from outside a recording session):
 - Multi-line commands (lines ending in a backtick) are joined, and a command
   isn't read until its last line has been written.
 
-bash/zsh (macOS/Linux agents) are stubs for later.
 """
 
 from __future__ import annotations
@@ -34,9 +42,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -54,13 +63,19 @@ _CONTINUATION = (
 )
 
 
+@dataclass(frozen=True)
+class Command:
+    text: str
+    at: datetime | None = None  # from the history file itself, if it has times
+
+
 class HistorySource(Protocol):
     name: str  # also the event's app_name
     key: str  # unique id for the stored read offset
 
     def history_path(self) -> Path | None: ...
 
-    def parse(self, data: bytes) -> tuple[list[str], int]:
+    def parse(self, data: bytes) -> tuple[list[Command], int]:
         """(commands, bytes consumed): only complete commands are consumed."""
         ...
 
@@ -89,8 +104,8 @@ class PowerShellHistory:
             self.path or settings.terminal_history_path or default_powershell_history()
         )
 
-    def parse(self, data: bytes) -> tuple[list[str], int]:
-        commands: list[str] = []
+    def parse(self, data: bytes) -> tuple[list[Command], int]:
+        commands: list[Command] = []
         pending: list[str] = []
         consumed = 0
         position = 0
@@ -107,47 +122,138 @@ class PowerShellHistory:
             pending = []
             consumed = position
             if command:
-                commands.append(command)
+                commands.append(Command(command))
         return commands, consumed
 
 
-# ---------- bash / zsh (stubs) ----------
+# ---------- zsh / bash (macOS, Linux) ----------
+
+_ZSH_EXTENDED = re.compile(r"^: *(\d+):(\d+);(.*)$", re.DOTALL)
+_BASH_TIME = re.compile(rb"^#(\d{9,11})\r?$")
+_ZSH_META = 0x83
+
+
+def _epoch(value: str | bytes) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(int(value), tz=UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def unmetafy(raw: bytes) -> bytes:
+    """zsh stores some bytes as 0x83 followed by (byte ^ 0x20); undo that."""
+    if _ZSH_META not in raw:
+        return raw
+    out = bytearray()
+    it = iter(raw)
+    for b in it:
+        if b == _ZSH_META:
+            nxt = next(it, None)
+            if nxt is not None:
+                out.append(nxt ^ 0x20)
+        else:
+            out.append(b)
+    return bytes(out)
+
+
+def _complete_lines(data: bytes) -> list[tuple[bytes, int]]:
+    """(line without newline, end offset) for each newline-terminated line."""
+    lines: list[tuple[bytes, int]] = []
+    position = 0
+    for line in data.splitlines(keepends=True):
+        position += len(line)
+        if not line.endswith(b"\n"):
+            break  # still being written
+        lines.append((line.rstrip(b"\r\n"), position))
+    return lines
 
 
 @dataclass
-class _UnimplementedHistory:
-    """Placeholder for non-Windows agents; records nothing until implemented."""
-
-    name: str
-    key: str
-    default: str
+class ZshHistory:
+    path: Path | None = None
+    name: str = "zsh"
+    key: str = "zsh:history"
 
     def history_path(self) -> Path | None:
-        return Path(self.default).expanduser()
+        if self.path is not None:
+            return self.path
+        histfile = os.environ.get("HISTFILE", "")
+        if histfile and "zsh" in Path(histfile).name:
+            return Path(histfile).expanduser()
+        return Path("~/.zsh_history").expanduser()
 
-    def parse(self, data: bytes) -> tuple[list[str], int]:
-        raise NotImplementedError(f"{self.name} history parsing isn't implemented yet")
+    def parse(self, data: bytes) -> tuple[list[Command], int]:
+        commands: list[Command] = []
+        pending: list[str] = []
+        consumed = 0
+        for raw, end in _complete_lines(data):
+            text = unmetafy(raw).decode("utf-8", "replace")
+            if text.endswith("\\"):  # zsh: the command continues on the next line
+                pending.append(text[:-1])
+                continue
+            pending.append(text)
+            entry = "\n".join(pending)
+            pending = []
+            consumed = end
+            match = _ZSH_EXTENDED.match(entry)
+            at = None
+            if match:
+                at, entry = _epoch(match.group(1)), match.group(3)
+            entry = entry.strip()
+            if entry:
+                commands.append(Command(entry, at))
+        return commands, consumed
 
 
-def bash_history() -> _UnimplementedHistory:
-    # TODO(phase 4+): plain lines; with HISTTIMEFORMAT, "#<epoch>" lines carry real times.
-    return _UnimplementedHistory("bash", "bash:history", "~/.bash_history")
+@dataclass
+class BashHistory:
+    path: Path | None = None
+    name: str = "bash"
+    key: str = "bash:history"
+
+    def history_path(self) -> Path | None:
+        if self.path is not None:
+            return self.path
+        histfile = os.environ.get("HISTFILE", "")
+        if histfile and "bash" in Path(histfile).name:
+            return Path(histfile).expanduser()
+        return Path("~/.bash_history").expanduser()
+
+    def parse(self, data: bytes) -> tuple[list[Command], int]:
+        commands: list[Command] = []
+        consumed = 0
+        stamp: datetime | None = None
+        for raw, end in _complete_lines(data):
+            match = _BASH_TIME.match(raw)
+            if match:
+                stamp = _epoch(match.group(1))
+                continue  # the command it belongs to is on the next line
+            consumed = end
+            text = raw.decode("utf-8", "replace").strip()
+            if text:
+                commands.append(Command(text, stamp))
+            stamp = None
+        return commands, consumed
 
 
-def zsh_history() -> _UnimplementedHistory:
-    # TODO(phase 4+): EXTENDED_HISTORY lines look like ": <epoch>:<elapsed>;<command>".
-    return _UnimplementedHistory("zsh", "zsh:history", "~/.zsh_history")
+def default_sources(platform: str | None = None) -> list[HistorySource]:
+    """The histories this platform has. TERMINAL_HISTORY_PATH replaces the
+    default file of the platform's main shell (PowerShell, or $SHELL)."""
+    platform = platform or sys.platform
+    override = settings.terminal_history_path
+    if platform == "win32":
+        return [PowerShellHistory()]
+    shell = Path(os.environ.get("SHELL", "")).name
+    if override is not None:
+        return [BashHistory(override) if shell == "bash" else ZshHistory(override)]
+    # zsh first: the default shell on macOS (and common on Linux).
+    return [ZshHistory(), BashHistory()]
 
 
 def default_source() -> HistorySource | None:
-    """The history this platform supports, or None."""
-    if sys.platform == "win32":
-        return PowerShellHistory()
-    log.info(
-        "Terminal history isn't implemented on %s yet (bash/zsh are stubs).",
-        sys.platform,
-    )
-    return None
+    """The main history of this platform (kept for callers that want one)."""
+    sources = default_sources()
+    return sources[0] if sources else None
 
 
 # ---------- ingest ----------
@@ -184,17 +290,42 @@ def _complete_end(data: bytes) -> int:
 
 
 def _event(
-    command: str, source: HistorySource, at: datetime, seq: int
+    command: Command, source: HistorySource, read_at: datetime, seq: int
 ) -> dict[str, Any]:
+    at = command.at if command.at is not None else read_at
     return {
         "source": "terminal",
         "app_name": source.name,
-        "title": (redact(command) or "")[:_MAX_COMMAND_CHARS],
-        "extra": {"shell": source.name, "time": "ingested", "seq": seq},
+        "title": (redact(command.text) or "")[:_MAX_COMMAND_CHARS],
+        "extra": {
+            "shell": source.name,
+            "time": "history" if command.at is not None else "ingested",
+            "seq": seq,
+        },
         "start_ts": at.isoformat(timespec="seconds"),
         "end_ts": None,
         "duration_sec": None,
     }
+
+
+_CLOCK_SLACK = timedelta(seconds=5)
+
+
+def _typed_while_tracking(
+    commands: list[Command], since: str | None, now: datetime
+) -> list[Command]:
+    """Drop commands whose own timestamp predates this tracking run, and pull
+    future timestamps (clock skew) back to now."""
+    start = datetime.fromisoformat(since) if since else None
+    kept: list[Command] = []
+    for cmd in commands:
+        if cmd.at is not None:
+            if start is not None and cmd.at < start - _CLOCK_SLACK:
+                continue
+            if cmd.at > now:
+                cmd = Command(cmd.text, now)
+        kept.append(cmd)
+    return kept
 
 
 def ingest(
@@ -215,7 +346,12 @@ def ingest(
         if state is not None and state.active:
             buffer.save_ingest_offset(
                 buffer.IngestOffset(
-                    state.source, state.path, state.offset, state.tail_hash, False
+                    state.source,
+                    state.path,
+                    state.offset,
+                    state.tail_hash,
+                    False,
+                    state.since,
                 ),
                 db_path,
             )
@@ -226,12 +362,18 @@ def ingest(
         return 0
     data = path.read_bytes()
 
+    at = now or datetime.now(UTC)
     if state is None or not state.active or state.path != str(path):
         # Recording (re)starts: only commands typed from now on count.
         end = _complete_end(data)
         buffer.save_ingest_offset(
             buffer.IngestOffset(
-                source.key, str(path), end, _tail_hash(data, end), True
+                source.key,
+                str(path),
+                end,
+                _tail_hash(data, end),
+                True,
+                at.isoformat(timespec="seconds"),
             ),
             db_path,
         )
@@ -243,16 +385,26 @@ def ingest(
     if consumed == 0 and start == state.offset:
         return 0
     new_offset = start + consumed
-    at = now or datetime.now(UTC)
-    payloads = [_event(cmd, source, at, seq) for seq, cmd in enumerate(commands)]
+    kept = _typed_while_tracking(commands, state.since, at)
+    payloads = [_event(cmd, source, at, seq) for seq, cmd in enumerate(kept)]
     buffer.add_events_and_offset(
         payloads,
         decision.owner,
         buffer.IngestOffset(
-            source.key, str(path), new_offset, _tail_hash(data, new_offset), True
+            source.key,
+            str(path),
+            new_offset,
+            _tail_hash(data, new_offset),
+            True,
+            state.since,
         ),
         db_path,
     )
+    if len(kept) < len(commands):
+        log.info(
+            "Skipped %d command(s) typed before recording started.",
+            len(commands) - len(kept),
+        )
     if payloads:
         log.info("Queued %d terminal command(s).", len(payloads))
     return len(payloads)

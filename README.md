@@ -231,6 +231,58 @@ The loop can run without anyone logged in. It records nothing until someone logs
 from another terminal, then starts within one poll. Only one agent runs per buffer
 DB: a second copy exits straight away.
 
+## Run the agent on macOS or Linux
+
+The same agent runs on macOS and Linux (Python 3.11+). It records the focused app
+and window title, idle time, running apps and zsh/bash history. Background
+services and browser-host registration for these systems come next; for now, run
+it in a terminal.
+
+```bash
+git clone https://github.com/leekhithnunna/Moni.git ~/Monitor
+cd ~/Monitor/agent
+python3 -m venv ~/.local/share/monitor/venvs/agent
+source ~/.local/share/monitor/venvs/agent/bin/activate
+pip install -r requirements.txt          # pulls pyobjc on macOS, python-xlib on Linux
+cp .env.example .env                     # set MONITOR_SERVER_URL=https://...
+python -m monitor_agent.collector.loop   # consent notice, then log in
+python -m monitor_agent.collector.loop --report   # check what it recorded
+```
+
+Stop it with Ctrl+C, or `python -m monitor_agent.collector.loop --stop` from
+another terminal (the agent handles SIGTERM like Ctrl+C).
+
+**macOS: allow window titles.** macOS hides other apps' window titles until the
+program reading them has **Screen Recording** permission. On the first run the agent
+logs a message saying so; until you allow it, it records which app is in focus
+with an empty title. To allow it, open **System Settings → Privacy & Security →
+Screen Recording**, turn on your terminal app (Terminal, iTerm, …), then quit and
+reopen the terminal and start the agent again. The agent never captures the
+screen; this is only how macOS gates reading titles. It doesn't need Accessibility
+permission. Idle time and the list of running apps need no permission.
+
+**Linux: X11 needed for windows.** Focus time and idle come from X11 (EWMH
+`_NET_ACTIVE_WINDOW` and the XScreenSaver extension). On **Wayland**, which most
+current GNOME and KDE desktops use by default, other programs aren't allowed to see
+the focused window or your input. The agent detects that (`XDG_SESSION_TYPE=wayland`),
+says so at startup, and records running apps and shell history only. To record
+windows too, choose an Xorg session on the login screen (for example the gear icon →
+"Ubuntu on Xorg"). Check with `echo $XDG_SESSION_TYPE`.
+
+**Shell history:** `~/.zsh_history` and `~/.bash_history` (or `$HISTFILE`) are
+read like PowerShell's file: only new commands, redacted, never twice, and nothing
+while logged out or with `TERMINAL_LOGGING=off`.
+- zsh with `setopt EXTENDED_HISTORY` (the macOS default) and bash with
+  `HISTTIMEFORMAT` set store when each command ran, and those times are used.
+  Without them, the time is when the agent read the command.
+- bash only writes its file when a shell exits. Add
+  `PROMPT_COMMAND="history -a"` to `~/.bashrc` to make it write after every command.
+  Timestamped commands from before you logged in are dropped even if they arrive late.
+
+Not yet on macOS/Linux: the stored login token is kept unencrypted in the agent
+DB (there's no Windows DPAPI there), so keep `agent/data/` private and
+`JWT_EXPIRY_HOURS` short.
+
 ## Run the agent in the background (Task Scheduler)
 
 ```powershell

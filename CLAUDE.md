@@ -108,8 +108,11 @@ folder (user's choice). To keep SQLite safe there:
 - Config via `.env` (`python-dotenv`) in both `server/` and `agent/`; paths
   resolve relative to each package root so commands work from any folder.
 
-Primary OS target for the agent: **Windows first**. Keep OS-specific code behind
-an adapter layer so macOS/Linux agents can be added later.
+Agent OS support: **Windows** (full), **macOS** and **Linux/X11** (collector +
+shell history; background services and host registration are Part B). OS code
+sits behind the provider protocols in `collector/base.py`; `make_providers()`
+picks the adapter by `sys.platform` at runtime, and the loop is platform-neutral.
+OS deps use environment markers in agent/requirements.txt (pywin32 / pyobjc-framework-Quartz / python-xlib).
 
 ## 5. Architecture
 
@@ -206,7 +209,10 @@ Monitor/
       gui.py               # tkinter consent/login dialogs for --background mode
       collector/
         __init__.py
-        base.py            # ActiveWindowProvider protocol
+        base.py            # provider protocols, make_providers(), agent_instance()
+        macos.py           # pyobjc: NSWorkspace + CGWindowList, CGEventSource idle
+        linux.py           # python-xlib: EWMH + XScreenSaver; Wayland -> degraded
+        posix.py           # flock single-instance + SIGTERM stop (mac/linux)
         windows.py         # Windows adapter (pywin32); unwraps host apps;
                            # single-instance mutex + named stop event
         idle.py
@@ -410,6 +416,9 @@ Build strictly in order; don't start a phase until the previous one runs.
   survives PSReadLine trimming; tracking starts at end-of-file whenever recording
   (re)starts, so nothing typed while logged out/off is stored. `TERMINAL_LOGGING`
   (default on) and `TERMINAL_HISTORY_PATH` in agent/.env. bash/zsh are stubs.
+- **Cross-platform agent (split A/B).**
+  - **A — collector + shell history on macOS/Linux: DONE** (see section 12).
+  - **B — host registration + background services (launchd / systemd user): NEXT.**
 - **Phase 5 — Polish & deploy (split 5A/5B).**
   - **5A — deploy & ops: DONE.** Server TLS switch (`SSL_CERTFILE`/`SSL_KEYFILE`,
     `scripts/make_dev_cert.py` local CA; README: Caddy + Let's Encrypt or
@@ -464,6 +473,21 @@ python -m monitor_agent.collector.loop --report   # recent buffered events as a 
   close the current focus event (ending at last input) and log an `idle` gap.
 - PowerShell history:
   `%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt`.
+
+macOS / Linux (Part A):
+- macOS: frontmost app via NSWorkspace; title = first on-screen layer-0 window of
+  that PID in CGWindowListCopyWindowInfo, which needs **Screen Recording**
+  permission (checked with CGPreflightScreenCaptureAccess; without it: app only,
+  empty title, guidance logged). Idle via CGEventSourceSecondsSinceLastEventType.
+- Linux: X11 only (`_NET_ACTIVE_WINDOW`, `_NET_WM_NAME`, `_NET_WM_PID`,
+  MIT-SCREEN-SAVER). Wayland (XDG_SESSION_TYPE=wayland) or no DISPLAY: window and
+  idle off with a clear message; processes + shell history continue.
+- History: ~/.zsh_history (EXTENDED_HISTORY `: <epoch>:<dur>;cmd`, metafied
+  bytes decoded) and ~/.bash_history (`#<epoch>` with HISTTIMEFORMAT). Real
+  times are used when present; timestamped commands older than the tracking
+  start (buffer v5 `ingest_offsets.since`) are dropped.
+- Single instance + `--stop`: flock on `<TOKEN_STORE>.lock` + SIGTERM.
+- Token at rest is unencrypted off Windows (no DPAPI) — a known gap.
 
 ## 13. Config keys (.env)
 

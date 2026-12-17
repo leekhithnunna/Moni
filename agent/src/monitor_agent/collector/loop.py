@@ -33,8 +33,12 @@ from monitor_agent import auth, buffer, consent, net, sync
 from monitor_agent.collector.base import (
     ActiveWindowProvider,
     IdleProvider,
+    PlatformProviders,
     ProcessProvider,
     WindowInfo,
+    agent_instance,
+    make_providers,
+    request_stop,
 )
 from monitor_agent.config import settings
 from monitor_agent.gate import RecordingDecision, decide_recording
@@ -270,19 +274,19 @@ class Collector:
 # ---------- recording loop ----------
 
 
-def build_windows_collector(sink: EventSink) -> Collector:
-    # Imported here so tests and --report don't need pywin32.
-    from monitor_agent.collector.idle import WindowsIdleProvider
+def build_collector(
+    sink: EventSink, providers: PlatformProviders | None = None
+) -> Collector:
+    """The collector for this OS (collector/base.make_providers picks the
+    adapter). Processes are logged on every platform; the focused window and
+    idle only where the OS lets the agent read them."""
     from monitor_agent.collector.processes import PsutilProcessProvider
-    from monitor_agent.collector.windows import (
-        WindowsActiveWindowProvider,
-        visible_window_pids,
-    )
 
+    providers = providers or make_providers()
     return Collector(
-        window_provider=WindowsActiveWindowProvider(),
-        idle_provider=WindowsIdleProvider(),
-        process_provider=PsutilProcessProvider(visible_window_pids),
+        window_provider=providers.window,
+        idle_provider=providers.idle,
+        process_provider=PsutilProcessProvider(providers.visible_window_pids),
         sink=sink,
         idle_threshold=settings.idle_threshold,
     )
@@ -361,23 +365,18 @@ _NOT_RECORDING = RecordingDecision(False, None)
 
 
 def _ingest_terminal(
-    source: shell_history.HistorySource | None, decision: RecordingDecision
+    sources: list[shell_history.HistorySource], decision: RecordingDecision
 ) -> None:
     """Read new shell-history commands; problems are logged, never fatal."""
-    try:
-        shell_history.ingest(source, decision)
-    except (OSError, sqlite3.OperationalError) as exc:
-        log.warning("Terminal history read failed, will retry: %s", exc)
+    for source in sources:
+        try:
+            shell_history.ingest(source, decision)
+        except (OSError, sqlite3.OperationalError) as exc:
+            log.warning("Terminal history read failed, will retry: %s", exc)
 
 
 def run(force: bool, background: bool = False) -> None:
-    if sys.platform != "win32":
-        raise SystemExit(
-            "Only the Windows collector exists so far (CLAUDE.md section 4)."
-        )
-    from monitor_agent.collector.windows import AgentInstance
-
-    instance = AgentInstance(str(settings.token_store))
+    instance = agent_instance(str(settings.token_store))
     if instance.already_running:
         instance.close()
         log.info("Another Monitor agent is already running for this buffer; exiting.")
@@ -398,13 +397,25 @@ def _run(force: bool, background: bool, instance: StopSignal) -> None:
     _startup_gate(force, background)
 
     sink = BufferSink()
-    collector = build_windows_collector(sink)
+    providers = make_providers()
+    for notice in providers.notices:
+        log.warning("%s", notice)
+    log.info(
+        "Collector: %s (focused window %s).",
+        providers.name,
+        "off; processes and shell history only" if providers.degraded else "on",
+    )
+    collector = build_collector(sink, providers)
     syncer = sync.SyncThread()
     syncer.start()
-    terminal = shell_history.default_source()
+    terminal = shell_history.default_sources()
     log.info(
         "Terminal history: %s",
-        "on (PowerShell)" if terminal and settings.terminal_logging else "off",
+        (
+            ", ".join(s.name for s in terminal)
+            if terminal and settings.terminal_logging
+            else "off"
+        ),
     )
 
     if force:
@@ -603,8 +614,6 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def stop_agent() -> None:
-    from monitor_agent.collector.windows import request_stop
-
     if request_stop(str(settings.token_store)):
         print("Stop requested. The agent flushes open events and exits within seconds.")
     else:

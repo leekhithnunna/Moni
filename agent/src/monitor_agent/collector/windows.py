@@ -16,7 +16,7 @@ import win32gui
 import win32process
 import winerror
 
-from monitor_agent.collector.base import WindowInfo
+from monitor_agent.collector.base import PlatformProviders, WindowInfo
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +121,17 @@ def visible_window_pids() -> set[int]:
     except pywintypes.error as exc:
         log.debug("EnumWindows failed: %s", exc)
     return pids
+
+
+def build_providers() -> PlatformProviders:
+    from monitor_agent.collector.idle import WindowsIdleProvider
+
+    return PlatformProviders(
+        name="windows",
+        window=WindowsActiveWindowProvider(),
+        idle=WindowsIdleProvider(),
+        visible_window_pids=visible_window_pids,
+    )
 
 
 # ---------- one agent per buffer DB, and a graceful stop signal ----------
