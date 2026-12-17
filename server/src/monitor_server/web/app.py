@@ -1,7 +1,7 @@
 """FastAPI app factory + dashboard routes.
 
-    python -m monitor_server.web.app        # uses WEB_HOST/WEB_PORT from server/.env
-    uvicorn monitor_server.web.app:app --host 127.0.0.1 --port 8000
+    python -m monitor_server.web.app        # WEB_HOST/WEB_PORT (+ SSL_* = HTTPS) from server/.env
+    uvicorn monitor_server.web.app:app --host 127.0.0.1 --port 8000   # plain HTTP, dev
 
 The dashboard pages only carry who is logged in (username, role, id). All
 activity data is fetched by the browser from the role-scoped /api endpoints,
@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,8 +23,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from monitor_server import auth, config, db
-from monitor_server.api import routes_auth, routes_events, routes_ingest
-from monitor_server.deps import CurrentUser, user_from_token
+from monitor_server.api import routes_admin, routes_auth, routes_events, routes_ingest
+from monitor_server.deps import CurrentUser, DashboardAdminDep, user_from_token
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Frame-Options": "DENY",
 }
+# Sent only on HTTPS responses: browsers then refuse plain HTTP to this host.
+_HSTS = "max-age=31536000"
 
 
 @asynccontextmanager
@@ -51,7 +54,11 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         log.warning(
             "JWT_SECRET/SESSION_SECRET are still 'change-me'. Set them in server/.env."
         )
-    if s.web_host not in _LOCAL_HOSTS:
+    try:
+        tls = bool(config.tls_options(s))
+    except config.TLSConfigError:
+        tls = False  # main() refuses to start; under the uvicorn CLI it's ignored
+    if s.web_host not in _LOCAL_HOSTS and not tls:
         log.warning(
             "Listening on %s over plain HTTP: LAN development only; use TLS for real use.",
             s.web_host,
@@ -124,7 +131,21 @@ def _add_dashboard_routes(app: FastAPI) -> None:
         user = _dashboard_user(request)
         if user is None:
             return _redirect("/login")
-        return templates.TemplateResponse(request, "dashboard.html", {"user": user})
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {"user": user, "csrf": auth.csrf_token(user.session_id)},
+        )
+
+    @app.post("/dashboard/force-logout", include_in_schema=False)
+    def force_logout_submit(
+        admin: DashboardAdminDep, user_id: Annotated[int, Form()]
+    ) -> Response:
+        result = routes_admin.revoke_user(user_id)
+        if result.user_id == admin.id:
+            return _redirect("/login")  # the admin just ended their own session too
+        query = urlencode({"revoked": result.username, "ended": result.sessions_ended})
+        return _redirect(f"/dashboard?{query}")
 
 
 def create_app() -> FastAPI:
@@ -132,6 +153,7 @@ def create_app() -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_ingest.router)
     app.include_router(routes_events.router)
+    app.include_router(routes_admin.router)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     _add_dashboard_routes(app)
 
@@ -142,6 +164,8 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         for name, value in _SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
+        if request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security", _HSTS)
         return response
 
     @app.get("/health", tags=["meta"])
@@ -158,7 +182,21 @@ def main() -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    uvicorn.run(app, host=config.settings.web_host, port=config.settings.web_port)
+    s = config.settings
+    try:
+        tls = config.tls_options(s)
+    except config.TLSConfigError as exc:
+        raise SystemExit(f"TLS config error: {exc}") from None
+    scheme = "https" if tls else "http"
+    log.info("Serving %s://%s:%s/dashboard", scheme, s.web_host, s.web_port)
+    uvicorn.run(
+        app,
+        host=s.web_host,
+        port=s.web_port,
+        proxy_headers=True,  # trust X-Forwarded-Proto from FORWARDED_ALLOW_IPS only
+        forwarded_allow_ips=s.forwarded_allow_ips,
+        **tls,
+    )
 
 
 if __name__ == "__main__":

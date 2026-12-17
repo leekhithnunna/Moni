@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Form, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from monitor_server import auth, db
@@ -93,6 +93,25 @@ def require_admin(user: Annotated[CurrentUser, Depends(current_user)]) -> Curren
     return user
 
 
+def dashboard_form_admin(
+    request: Request, csrf: Annotated[str, Form(max_length=512)] = ""
+) -> CurrentUser:
+    """Admin acting through a dashboard form post: session cookie + CSRF token.
+
+    The cookie alone never authorizes a write (SameSite=Strict is the first line;
+    the per-session CSRF token is the second).
+    """
+    token = auth.read_session_cookie(request.cookies.get(auth.SESSION_COOKIE))
+    if token is None:
+        raise _unauthorized("Not signed in")
+    user = user_from_token(token)
+    if not auth.csrf_valid(csrf, user.session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Bad or missing CSRF token"
+        )
+    return require_admin(user)
+
+
 def require_agent(user: Annotated[CurrentUser, Depends(current_user)]) -> CurrentUser:
     """Only an agent login (tied to a device) may upload events."""
     if user.device_id is None:
@@ -107,6 +126,7 @@ def require_agent(user: Annotated[CurrentUser, Depends(current_user)]) -> Curren
 UserDep = Annotated[CurrentUser, Depends(current_user)]
 AdminDep = Annotated[CurrentUser, Depends(require_admin)]
 AgentDep = Annotated[CurrentUser, Depends(require_agent)]
+DashboardAdminDep = Annotated[CurrentUser, Depends(dashboard_form_admin)]
 
 
 def scope_user_id(requested_user_id: int | None, user: CurrentUser) -> int | None:

@@ -14,7 +14,7 @@
   - Phase 2 — Server + auth + roles + sync + dashboards: **DONE** (2A + 2B)
   - Phase 3 — Browser tabs (Chromium): **DONE**
   - Phase 4 — Terminal: **DONE**
-  - Phase 5 — Polish & deploy: **NEXT**
+  - Phase 5 — Polish & deploy: 5A (deploy & ops) **DONE**; 5B (CSV + charts) **NEXT**
 
 ## 1. Project overview
 
@@ -59,9 +59,9 @@ Explicit NON-goals (do not build these):
 3. Nothing is recorded or synced while the agent is logged out.
 4. Passwords stored only as a strong hash (argon2 preferred). Never plaintext.
 5. The server authenticates agents with a bearer token (JWT). Tokens are stored
-   on the agent and are revocable server-side. The JWT also lands in agent DB
-   backups, which sync to Drive — so keep `JWT_EXPIRY_HOURS` short and add
-   revocation in Phase 5.
+   on the agent and are revocable server-side (logout, password change, admin
+   force-logout). The JWT also lands in agent DB backups, which sync to Drive —
+   so keep `JWT_EXPIRY_HOURS` short.
 6. **Strict per-user data isolation** on the server: a `user` role can only ever
    read their own events; only an `admin` role can read others'. Enforce this in
    the API layer, not just the UI.
@@ -173,17 +173,20 @@ Monitor/
       manage.py            # user admin CLI (add-user, set-password, set-role)
       models.py
       auth.py              # hashing, JWT issue/verify, role checks
-      deps.py              # FastAPI deps (current_user, require_admin)
+      deps.py              # FastAPI deps (current_user, require_admin, dashboard_form_admin)
       sqlite_util.py       # (shared) WAL get_connection + native backups
       api/
         __init__.py
         routes_auth.py     # POST /auth/login, /auth/logout
         routes_ingest.py   # POST /events  (upsert)
         routes_events.py   # GET /api/events, /api/users (role-scoped)
+        routes_admin.py    # POST /api/users/{id}/revoke (admin force-logout)
       web/
         app.py             # FastAPI app factory + dashboard routes
         templates/         # login, dashboard (user + admin views)
         static/
+    scripts/
+      make_dev_cert.py     # local CA + server cert for LAN HTTPS testing
   agent/
     .env.example
     requirements.txt       # starts with -e .
@@ -198,16 +201,22 @@ Monitor/
       auth.py              # agent login; token DPAPI-encrypted at rest
       sync.py              # push unsynced + updated events (owner-scoped)
       consent.py           # first-run consent gate (+ --withdraw)
+      net.py               # the one httpx client factory (TLS verify + MONITOR_CA_FILE)
+      gui.py               # tkinter consent/login dialogs for --background mode
       collector/
         __init__.py
         base.py            # ActiveWindowProvider protocol
-        windows.py         # Windows adapter (pywin32); unwraps host apps
+        windows.py         # Windows adapter (pywin32); unwraps host apps;
+                           # single-instance mutex + named stop event
         idle.py
         processes.py       # running-process snapshot (grouped by app)
         loop.py            # main loop: consent/login -> collect -> buffer -> sync
       ingest/
         shell_history.py   # Phase 4
         native_host.py     # browser native-messaging host -> source='browser'
+    scripts/
+      register_native_host.ps1   # Phase 3
+      install_agent_task.ps1     # Task Scheduler at-logon task (-Stop/-Status/-Uninstall)
   extension/               # Phase 3: chromium/ and firefox/
   tests/
     agent/                 # test_collector.py etc.
@@ -307,7 +316,13 @@ an update made mid-upload is never lost.
 - `GET /api/events?user_id=&from=&to=` — role-scoped:
   - `user`: `user_id` is forced to the caller; any other value is rejected (403).
   - `admin`: may pass a specific `user_id` or omit it to get all users.
-- `GET /api/users` — **admin only**; lists users for the admin dashboard filter.
+- `GET /api/users` — **admin only**; lists users (+ `active_sessions`, `last_seen`)
+  for the admin dashboard.
+- `POST /api/users/{id}/revoke` — **admin only**, Bearer: force-logout = close all
+  of that user's open sessions (agents + dashboard) → `{user_id, username,
+  sessions_ended}`; 404 for an unknown id. CLI: `manage force-logout NAME`.
+  Agents check `GET /api/me` when they have nothing to upload, so a revoke stops
+  recording within one `SYNC_INTERVAL`.
 - `GET /api/totals?user_id=&from=&to=&source=&group_by=app|user|user_app` — summed
   durations, same role scoping as `/api/events`.
 - `GET /api/me` — the caller's identity.
@@ -318,8 +333,15 @@ an update made mid-upload is never lost.
 - Logout (or a password change, or a new login on the same device) closes the
   session; its JWT is then rejected → server-side revocation.
 - Dashboard: `/login`, `/logout`, `/dashboard`. Session cookie (itsdangerous-signed
-  JWT, HttpOnly, SameSite=Strict) authenticates **GET/HEAD only**; writes need a
-  Bearer token. Dashboard sessions have no device and cannot upload events.
+  JWT, HttpOnly, SameSite=Strict) authenticates **GET/HEAD only** on `/api`; API
+  writes need a Bearer token. Dashboard sessions have no device and cannot upload
+  events. The dashboard's own form posts are the only cookie writes: `/logout`, and
+  `POST /dashboard/force-logout` (admin, `deps.dashboard_form_admin`: cookie + a
+  per-session CSRF token from `auth.csrf_token`).
+- HTTPS: `python -m monitor_server.web.app` serves TLS when `SSL_CERTFILE` and
+  `SSL_KEYFILE` are both set (one alone or a missing file = refuse to start).
+  Behind Caddy/cloudflared, `X-Forwarded-Proto` is trusted from
+  `FORWARDED_ALLOW_IPS` only. HSTS is sent on HTTPS responses.
 
 Every endpoint that reads others' data MUST call the `require_admin` dependency.
 
@@ -370,8 +392,18 @@ Build strictly in order; don't start a phase until the previous one runs.
   survives PSReadLine trimming; tracking starts at end-of-file whenever recording
   (re)starts, so nothing typed while logged out/off is stored. `TERMINAL_LOGGING`
   (default on) and `TERMINAL_HISTORY_PATH` in agent/.env. bash/zsh are stubs.
-- **Phase 5 — Polish & deploy:** agent as background task (Task Scheduler / NSSM),
-  TLS, token revocation, CSV export, charts, friend-facing install guide.
+- **Phase 5 — Polish & deploy (split 5A/5B).**
+  - **5A — deploy & ops: DONE.** Server TLS switch (`SSL_CERTFILE`/`SSL_KEYFILE`,
+    `scripts/make_dev_cert.py` local CA; README: Caddy + Let's Encrypt or
+    Cloudflare Tunnel). Agent trusts an extra CA via `MONITOR_CA_FILE` (never an
+    off switch for verification). Background agent: `install_agent_task.ps1`
+    registers a per-user at-logon task running `pythonw … --background` (tkinter
+    consent + login dialogs, log to `AGENT_LOG`; decline = exit 0, nothing
+    recorded); one agent per buffer DB (named mutex); `--stop` = graceful stop via a
+    named event. Admin force-logout: API + CLI + dashboard Accounts card. Friend
+    install guide in README.
+  - **5B — dashboard polish: NEXT.** CSV export (role-scoped events + totals),
+    charts (time per app, per site, per day), light/dark.
 
 ## 11. Running & testing
 
@@ -383,7 +415,8 @@ cd "L:\My Drive\Monitor\server"
 & $env:LOCALAPPDATA\Monitor\venvs\server\Scripts\Activate.ps1
 pip install -r requirements.txt
 python -m monitor_server.db                 # init DB + first admin (prompts)
-uvicorn monitor_server.web.app:app --host 127.0.0.1 --port 8000   # LAN: set 0.0.0.0 + TLS
+python -m monitor_server.web.app            # WEB_HOST/WEB_PORT; HTTPS when SSL_* set
+python -m monitor_server.manage force-logout alice
 
 # ----- AGENT (each participant's machine) -----
 cd "L:\My Drive\Monitor\agent"
@@ -392,9 +425,11 @@ pip install -r requirements.txt
 python -m monitor_agent.collector.loop            # consent + login, then record/sync
 python -m monitor_agent.collector.loop --force    # record without login (testing only)
 python -m monitor_agent.collector.loop --report   # recent buffered events as a table
+.\scripts\install_agent_task.ps1                  # background at sign-in (-Stop/-Status/-Uninstall)
 ```
 
-- Stop the loop with **Ctrl+C** (not by closing the window) so open events flush.
+- Stop the loop with **Ctrl+C** (not by closing the window) so open events flush;
+  a background agent with `--stop` (or `install_agent_task.ps1 -Stop`).
 - Tests: `python -m pytest tests` with each venv (the other suite auto-skips), run
   from the repo root. Mock the active-window provider and the HTTP client.
 - Required auth test: a `user` token cannot read another user's events (expect 403).
@@ -420,6 +455,9 @@ JWT_EXPIRY_HOURS=12
 SESSION_SECRET=change-me
 WEB_HOST=127.0.0.1              # set 0.0.0.0 only for LAN testing; use TLS for real
 WEB_PORT=8000
+SSL_CERTFILE=                   # both set = HTTPS (scripts/make_dev_cert.py for LAN)
+SSL_KEYFILE=
+FORWARDED_ALLOW_IPS=127.0.0.1   # proxies trusted for X-Forwarded-Proto
 ```
 Agent (`agent/.env`):
 ```
@@ -430,4 +468,6 @@ SYNC_INTERVAL=15
 TOKEN_STORE=./data/agent_state.db   # stays on Drive; never shared across machines
 TERMINAL_LOGGING=on                 # off = shell history never read
 TERMINAL_HISTORY_PATH=              # empty = PSReadLine default
+MONITOR_CA_FILE=                    # extra CA to trust (LAN self-signed); empty = system
+AGENT_LOG=./data/logs/agent.log     # --background mode log
 ```

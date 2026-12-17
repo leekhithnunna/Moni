@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Dashboard · Monitor{% endblock %}
-{% block body_attrs %}data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-role="{{ user.role }}"{% endblock %}
+{% block body_attrs %}data-user-id="{{ user.id }}" data-username="{{ user.username }}" data-role="{{ user.role }}"{% if user.role == "admin" %} data-csrf="{{ csrf }}"{% endif %}{% endblock %}
 {% block body %}
 <header class="topbar">
   <div class="brand">Monitor</div>
@@ -67,6 +67,18 @@
     </div>
     {% endif %}
   </section>
+
+  {% if user.role == "admin" %}
+  <section class="card" id="accounts-card">
+    <h2>Accounts</h2>
+    <p class="fine first">Force logout ends every login of that user (agents and dashboard).
+      Their agents stop recording at the next sync, within a sync interval, until they log in again.</p>
+    <table class="totals" id="accounts-table">
+      <thead><tr><th>User</th><th>Role</th><th class="num">Active logins</th><th>Last seen</th><th class="num"><span class="sr-only">Action</span></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+  {% endif %}
 
   <section class="card">
     <h2>Events</h2>

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import logging
 from ctypes import wintypes
 
 import psutil
 import pywintypes
+import win32api
 import win32con
+import win32event
 import win32gui
 import win32process
+import winerror
 
 from monitor_agent.collector.base import WindowInfo
 
@@ -117,3 +121,61 @@ def visible_window_pids() -> set[int]:
     except pywintypes.error as exc:
         log.debug("EnumWindows failed: %s", exc)
     return pids
+
+
+# ---------- one agent per buffer DB, and a graceful stop signal ----------
+#
+# Background agents (pythonw) have no console for Ctrl+C, and Task Scheduler's
+# "End" kills the process before open events are flushed. So the loop watches
+# a named event; `--stop` sets it and the loop shuts down exactly like Ctrl+C.
+# Names are per buffer DB, so test runs with another TOKEN_STORE don't clash.
+
+
+def _object_name(kind: str, key: str) -> str:
+    digest = hashlib.sha256(key.lower().encode("utf-8")).hexdigest()[:16]
+    return f"Local\\MonitorAgent-{kind}-{digest}"
+
+
+class AgentInstance:
+    """Holds the single-instance mutex and the stop event while the loop runs."""
+
+    def __init__(self, key: str) -> None:
+        self._mutex = win32event.CreateMutex(None, True, _object_name("lock", key))
+        self.already_running = win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS
+        # Manual-reset, initially clear. Opened (not reset) if it already exists.
+        self._stop = win32event.CreateEvent(
+            None, True, False, _object_name("stop", key)
+        )
+        if not self.already_running:
+            win32event.ResetEvent(self._stop)  # clear a stale request
+
+    def stop_requested(self) -> bool:
+        return self.wait_for_stop(0)
+
+    def wait_for_stop(self, seconds: float) -> bool:
+        """Sleep up to `seconds`; True as soon as a stop is requested."""
+        ms = max(0, int(seconds * 1000))
+        return (
+            win32event.WaitForSingleObject(self._stop, ms) == win32event.WAIT_OBJECT_0
+        )
+
+    def close(self) -> None:
+        if not self.already_running:
+            win32event.ReleaseMutex(self._mutex)
+        self._stop.Close()
+        self._mutex.Close()
+
+
+def request_stop(key: str) -> bool:
+    """Ask a running agent (same buffer DB) to stop. False if none is running."""
+    try:
+        handle = win32event.OpenEvent(
+            win32event.EVENT_MODIFY_STATE, False, _object_name("stop", key)
+        )
+    except pywintypes.error:
+        return False
+    try:
+        win32event.SetEvent(handle)
+    finally:
+        handle.Close()
+    return True

@@ -41,6 +41,39 @@ class Settings:
     password_min_length: int
     ingest_max_batch: int
     events_max_limit: int
+    ssl_certfile: Path | None  # both set = serve HTTPS directly
+    ssl_keyfile: Path | None
+    forwarded_allow_ips: (
+        str  # proxies trusted for X-Forwarded-Proto (Caddy, cloudflared)
+    )
+
+
+class TLSConfigError(ValueError):
+    pass
+
+
+def tls_options(s: Settings) -> dict[str, str]:
+    """uvicorn ssl_* kwargs: {} for plain HTTP, or both files for HTTPS.
+
+    Setting only one of SSL_CERTFILE/SSL_KEYFILE, or naming a missing file, is an
+    error, so a typo can't silently fall back to plain HTTP.
+    """
+    if s.ssl_certfile is None and s.ssl_keyfile is None:
+        return {}
+    if s.ssl_certfile is None or s.ssl_keyfile is None:
+        raise TLSConfigError("Set both SSL_CERTFILE and SSL_KEYFILE, or neither.")
+    for name, path in (
+        ("SSL_CERTFILE", s.ssl_certfile),
+        ("SSL_KEYFILE", s.ssl_keyfile),
+    ):
+        if not path.is_file():
+            raise TLSConfigError(f"{name} not found: {path}")
+    return {"ssl_certfile": str(s.ssl_certfile), "ssl_keyfile": str(s.ssl_keyfile)}
+
+
+def _optional_path(name: str) -> Path | None:
+    value = os.getenv(name, "").strip()
+    return _resolve(value) if value else None
 
 
 def load_settings() -> Settings:
@@ -55,6 +88,9 @@ def load_settings() -> Settings:
         password_min_length=int(os.getenv("PASSWORD_MIN_LENGTH", "8")),
         ingest_max_batch=int(os.getenv("INGEST_MAX_BATCH", "1000")),
         events_max_limit=int(os.getenv("EVENTS_MAX_LIMIT", "5000")),
+        ssl_certfile=_optional_path("SSL_CERTFILE"),
+        ssl_keyfile=_optional_path("SSL_KEYFILE"),
+        forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),
     )
 
 

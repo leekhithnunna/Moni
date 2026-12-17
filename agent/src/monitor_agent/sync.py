@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from monitor_agent import auth, buffer
+from monitor_agent import auth, buffer, net
 from monitor_agent.config import settings
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,22 @@ def _send_individually(
     return sent
 
 
+def _check_login(client: httpx.Client, token: str, db_path: Path | None) -> None:
+    """Nothing to upload: still ask the server whether this login is alive, so an
+    admin's force-logout stops recording within one SYNC_INTERVAL."""
+    try:
+        resp = client.get(
+            f"{settings.server_url}/api/me",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.HTTPError as exc:
+        log.debug("Login check skipped (server unreachable): %s", exc)
+        return
+    if resp.status_code == 401:
+        buffer.set_logged_out(db_path)
+        raise SyncStopped("Server ended this login (logout, revoke or expiry).")
+
+
 def sync_once(client: httpx.Client, db_path: Path | None = None) -> int:
     """Upload all pending events for the logged-in user. Returns how many were marked synced.
 
@@ -70,12 +86,14 @@ def sync_once(client: httpx.Client, db_path: Path | None = None) -> int:
     while True:
         batch = buffer.get_unsynced(owner, settings.sync_batch_size, db_path)
         if not batch:
+            if total == 0:
+                _check_login(client, token, db_path)
             return total
         resp = _post(client, token, batch)
         if resp.status_code == 401:
             buffer.set_logged_out(db_path)
             raise SyncStopped(
-                "Server ended this login (logout, password change or expiry)."
+                "Server ended this login (logout, revoke, password change or expiry)."
             )
         if resp.status_code == 422:
             total += _send_individually(client, token, batch, db_path)
@@ -96,7 +114,7 @@ class SyncThread(threading.Thread):
         self._stop_event = threading.Event()
 
     def run(self) -> None:
-        with httpx.Client(timeout=settings.http_timeout) as client:
+        with net.make_client() as client:
             while not self._stop_event.is_set():
                 self.sync_now(client)
                 self._stop_event.wait(settings.sync_interval)

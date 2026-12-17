@@ -16,8 +16,69 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 | 1 | Windows collector → local buffer | done |
 | 2 | Server, auth, roles, sync, dashboard | done |
 | 3 | Browser tabs: Chrome, Edge, Brave (MV3 extension + native host) | done |
-| 4 | PowerShell history with secret redaction | next |
-| 5 | TLS, CSV export, Task Scheduler, install guide | — |
+| 4 | PowerShell history with secret redaction | done |
+| 5A | HTTPS, background agent (Task Scheduler), admin force-logout, install guide | done |
+| 5B | CSV export, charts | next |
+
+## Join as a participant (install guide)
+
+For friends whose activity will be logged. You need Windows, [Python 3.11+](https://www.python.org/downloads/)
+(tick **Add python.exe to PATH**) and [Git](https://git-scm.com/download/win).
+From the person running the server, get three things: the **server address**
+(`https://…`), your **username and password**, and, only for a LAN test server,
+a file called **`ca.pem`**.
+
+Open **PowerShell** and paste one block at a time.
+
+```powershell
+# 1. Get the code into a normal folder (not Google Drive or OneDrive)
+git clone https://github.com/leekhithnunna/Moni.git "$HOME\Monitor"
+cd "$HOME\Monitor\agent"
+
+# 2. Create the Python environment (one time, a minute or two)
+python -m venv "$env:LOCALAPPDATA\Monitor\venvs\agent"
+& "$env:LOCALAPPDATA\Monitor\venvs\agent\Scripts\Activate.ps1"
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+If PowerShell says running scripts is disabled, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, answer **Y**, and repeat step 2.
+
+```powershell
+# 3. Point the agent at the server (use the address you were given)
+(Get-Content .env) -replace '^MONITOR_SERVER_URL=.*', 'MONITOR_SERVER_URL=https://monitor.example.com' | Set-Content .env
+# LAN test server only: save the ca.pem you were sent into this folder, then
+(Get-Content .env) -replace '^MONITOR_CA_FILE=.*', 'MONITOR_CA_FILE=./ca.pem' | Set-Content .env
+```
+
+```powershell
+# 4. Optional, for browser tabs: load extension\chromium in your browser and copy
+#    its ID (see "Browser tabs" below), then
+.\scripts\register_native_host.ps1 -ExtensionId <the 32-letter id>
+```
+
+```powershell
+# 5. First run: read the notice, type  I agree , then log in.
+python -m monitor_agent.collector.loop
+#    When it says "Recording as <you>", press Ctrl+C.
+
+# 6. Keep it running in the background from now on (starts at every sign-in, no window)
+.\scripts\install_agent_task.ps1
+```
+
+You can see your own activity at the server address in a browser. The admin can see
+it too: that's what the notice you accepted says.
+
+| To… | Run (in `agent\`, venv active) |
+|---|---|
+| pause recording | `python -m monitor_agent.auth logout` |
+| resume | `python -m monitor_agent.auth login` |
+| stop the background agent | `.\scripts\install_agent_task.ps1 -Stop` |
+| remove it completely | `.\scripts\install_agent_task.ps1 -Uninstall`, then `python -m monitor_agent.consent --withdraw` |
+| check it | `.\scripts\install_agent_task.ps1 -Status` and `data\logs\agent.log` |
+
+The rest of this README is for whoever runs the server.
 
 ## One-time setup (Windows, PowerShell, Python 3.11+)
 
@@ -55,8 +116,98 @@ python -m monitor_server.manage list-users
 python -m monitor_server.web.app         # serves on WEB_HOST:WEB_PORT (127.0.0.1:8000)
 ```
 
-Other management commands: `set-password NAME` (ends that user's sessions) and
-`set-role NAME admin|user`.
+Other management commands: `set-password NAME` (ends that user's sessions),
+`set-role NAME admin|user`, and `force-logout NAME`.
+
+**Force logout** ends every login a user has (all their agents and dashboard
+sessions). Their agents notice within one `SYNC_INTERVAL`, even with nothing to
+upload, then stop recording until that person logs in again. Admins can also do
+it from the dashboard (**Accounts → Force logout**) or the API:
+`POST /api/users/{id}/revoke` with an admin Bearer token.
+
+## HTTPS
+
+Passwords and activity must not cross a network in plain text. Plain `http://` is
+fine only on `127.0.0.1`. Pick one of these:
+
+### A. Your LAN, with a self-signed certificate (testing)
+
+```powershell
+# server venv, in server\
+python scripts\make_dev_cert.py --host 192.168.1.20      # your PC's LAN IP or name; localhost is always included
+```
+
+It writes `server\data\tls\` (git-ignored): `server.pem` + `server-key.pem` for the
+server, and `ca.pem` for the agents. Then in `server\.env`:
+
+```ini
+WEB_HOST=0.0.0.0
+WEB_PORT=8443
+SSL_CERTFILE=./data/tls/server.pem
+SSL_KEYFILE=./data/tls/server-key.pem
+```
+
+Start it with `python -m monitor_server.web.app`. The log should say
+`Serving https://…`. The plain `uvicorn …` command doesn't read `SSL_*`. Setting only
+one of the two, or naming a missing file, stops the server instead of quietly
+serving HTTP.
+
+On each agent: copy `ca.pem` into `agent\`, then set
+`MONITOR_SERVER_URL=https://192.168.1.20:8443` and `MONITOR_CA_FILE=./ca.pem`.
+The agent always verifies the certificate; there is no "ignore TLS errors" switch.
+Browsers will warn about the dashboard until you trust `ca.pem` (or click through,
+on your own LAN only). Keep `server-key.pem` and `ca-key.pem` private.
+
+Try it locally first:
+
+```powershell
+curl.exe --ssl-no-revoke --cacert data\tls\ca.pem https://localhost:8443/health   # {"status":"ok"}
+```
+
+(`--ssl-no-revoke` because Windows curl otherwise looks for a revocation list that
+a private CA doesn't have. Python and browsers don't need it.)
+
+### B. Friends over the internet: Caddy + Let's Encrypt
+
+Needs a domain name pointing at your public IP, and ports 80 and 443 forwarded to
+this PC. [Caddy](https://caddyserver.com/download) gets and renews the certificate
+by itself. Keep the server on `WEB_HOST=127.0.0.1`, `WEB_PORT=8000`, no `SSL_*`.
+Make a file called `Caddyfile`:
+
+```
+monitor.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Then run `caddy run` next to it, and `python -m monitor_server.web.app` as usual. Agents use
+`MONITOR_SERVER_URL=https://monitor.example.com` and no `MONITOR_CA_FILE`. Caddy
+runs on the same PC, so the server trusts its `X-Forwarded-Proto` header
+(`FORWARDED_ALLOW_IPS=127.0.0.1`). The dashboard cookie is then marked `Secure` and
+HSTS is sent.
+
+### C. Friends over the internet: Cloudflare Tunnel
+
+No port forwarding or public IP needed. Install
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/),
+keep the server on `127.0.0.1:8000`, and:
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8000     # quick test: prints a random https://….trycloudflare.com address
+```
+
+For a stable address on your own domain (managed by Cloudflare):
+
+```powershell
+cloudflared tunnel login
+cloudflared tunnel create monitor
+cloudflared tunnel route dns monitor monitor.example.com
+cloudflared tunnel run --url http://127.0.0.1:8000 monitor
+```
+
+Agents use `MONITOR_SERVER_URL=https://monitor.example.com`. Trade-off: Cloudflare
+decrypts the traffic at its edge, so it can see passwords and activity in transit.
+Caddy (B) keeps TLS end to end on your own machine.
 
 ## Run the agent
 
@@ -77,7 +228,36 @@ It records and syncs every `SYNC_INTERVAL` seconds while you're logged in. Stop 
 | `python -m monitor_agent.collector.loop --force` | testing: records while logged out; those events never sync |
 
 The loop can run without anyone logged in. It records nothing until someone logs in
-from another terminal, then starts within one poll.
+from another terminal, then starts within one poll. Only one agent runs per buffer
+DB: a second copy exits straight away.
+
+## Run the agent in the background (Task Scheduler)
+
+```powershell
+# agent venv exists; in agent\ (no admin rights needed)
+.\scripts\install_agent_task.ps1              # register "Monitor Agent" + start it now
+.\scripts\install_agent_task.ps1 -Status
+.\scripts\install_agent_task.ps1 -Stop        # flush open events and exit
+.\scripts\install_agent_task.ps1 -Uninstall   # stop + remove the task (data and login are kept)
+```
+
+The task runs `pythonw -m monitor_agent.collector.loop --background` at **your**
+sign-in, in your session only, with no console window. The consent gate still
+applies:
+
+- **No consent yet:** a window shows the full notice. **Decline** (or closing it)
+  means nothing is recorded and the agent exits.
+- **Logged out:** a login window appears. **Not now** keeps the agent running but
+  recording nothing. Log in later with `python -m monitor_agent.auth login`, and
+  recording starts within one poll.
+- If a login ends while it runs (logout, force logout, or `JWT_EXPIRY_HOURS`
+  expiry), recording stops. It asks again at the next sign-in, or you can log in
+  from a terminal.
+
+The log is at `agent\data\logs\agent.log` (`AGENT_LOG`). `-Stop` (or
+`python -m monitor_agent.collector.loop --stop`) asks the agent to shut down like
+Ctrl+C: it closes open events, makes a final sync and checkpoints the DB. Ending
+the task in Task Scheduler kills the process instead, so the event in progress is lost.
 
 ## Browser tabs (Chrome, Edge, Brave)
 
@@ -195,7 +375,8 @@ python -m monitor_agent.collector.loop --report --source terminal # view them
 Browse to <http://127.0.0.1:8000> and sign in.
 
 - **User:** their own focus time, idle time, time by app, and the event list.
-- **Admin:** also a **User** picker (one user, or All users) and a **Time by user** table.
+- **Admin:** also a **User** picker (one user, or All users), a **Time by user** table,
+  and **Accounts**: each user's active logins and last-seen time, with a **Force logout** button.
 - **Filters:** date range (Today / 7 days / 30 days, or pick dates), source, and
   **Visible-window apps only**. That toggle hides process events for background
   helpers: it keeps only apps the agent saw with a visible window, or whose
@@ -230,8 +411,12 @@ From the repo root, run with each venv. The suite for the other package skips it
 
 ## Security and storage notes
 
-- **Plain HTTP is for this machine or your LAN only.** `WEB_HOST=127.0.0.1` by
-  default. TLS comes in Phase 5; until then don't expose the server to the internet.
+- **Plain HTTP is for this machine only.** `WEB_HOST=127.0.0.1` by default. For
+  anything else use one of the [HTTPS](#https) options; the server warns at startup
+  if it listens beyond localhost without TLS.
+- **Dashboard writes:** **Force logout** is a form post checked against a
+  per-session CSRF token, on top of the `SameSite=Strict` cookie. The cookie alone
+  never authorizes an `/api` write.
 - **Passwords** are hashed with argon2. **Tokens** are JWTs tied to a server-side
   session. Logging out, changing the password, or logging in again on the same device
   revokes the old token. On the agent the token is encrypted with Windows DPAPI.

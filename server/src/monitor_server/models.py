@@ -94,6 +94,13 @@ class UserOut(BaseModel):
     display_name: str | None
     created_at: str
     last_seen: str | None = None
+    active_sessions: int = 0  # open, unexpired logins (agents + dashboard)
+
+
+class RevokeOut(BaseModel):
+    user_id: int
+    username: str
+    sessions_ended: int
 
 
 class MeOut(BaseModel):

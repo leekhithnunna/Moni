@@ -39,6 +39,10 @@ class Settings:
     native_host_log: Path
     terminal_logging: bool
     terminal_history_path: Path | None  # None = the platform default
+    ca_file: (
+        Path | None
+    )  # extra CA to trust (self-signed LAN server); None = system CAs
+    agent_log: Path  # where --background mode logs (no console there)
 
 
 def _flag(value: str) -> bool:
@@ -75,6 +79,12 @@ def load_settings() -> Settings:
             if os.getenv("TERMINAL_HISTORY_PATH", "").strip()
             else None
         ),
+        ca_file=(
+            _resolve(os.environ["MONITOR_CA_FILE"].strip())
+            if os.getenv("MONITOR_CA_FILE", "").strip()
+            else None
+        ),
+        agent_log=_resolve(os.getenv("AGENT_LOG", "./data/logs/agent.log")),
     )
 
 

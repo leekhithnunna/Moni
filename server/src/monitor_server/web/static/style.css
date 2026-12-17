@@ -127,3 +127,13 @@ td.empty { color: var(--ink-2); text-align: center; padding: 20px; }
 @media (forced-colors: active) {
   .bar > span { background: CanvasText; }
 }
+
+/* Admin accounts card */
+.fine.first { margin: 0 0 12px; }
+#accounts-table form { margin: 0; }
+button.danger { color: var(--error); border-color: currentColor; padding: 3px 10px; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}

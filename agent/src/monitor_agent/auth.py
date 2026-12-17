@@ -16,6 +16,7 @@ import base64
 import getpass
 import json
 import logging
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -23,7 +24,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from monitor_agent import buffer, consent
+from monitor_agent import buffer, consent, net
 from monitor_agent.config import settings
 
 log = logging.getLogger(__name__)
@@ -126,7 +127,10 @@ def login(
         )
     _warn_if_insecure(settings.server_url)
     own_client = client is None
-    client = client or httpx.Client(timeout=settings.http_timeout)
+    try:
+        client = client or net.make_client()
+    except (OSError, ssl.SSLError) as exc:
+        raise AuthError(f"TLS setup failed: {exc}") from exc
     try:
         resp = client.post(
             f"{settings.server_url}/auth/login",
@@ -159,7 +163,11 @@ def logout(client: httpx.Client | None = None, db_path: Path | None = None) -> N
     if session is None:
         return
     own_client = client is None
-    client = client or httpx.Client(timeout=settings.http_timeout)
+    try:
+        client = client or net.make_client()
+    except (OSError, ssl.SSLError) as exc:
+        log.warning("Logged out locally; TLS setup failed, token not revoked: %s", exc)
+        return
     try:
         client.post(
             f"{settings.server_url}/auth/logout",

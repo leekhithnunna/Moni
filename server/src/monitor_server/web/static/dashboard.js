@@ -11,7 +11,7 @@ const IS_ADMIN = ME.role === "admin";
 const PAGE_SIZE = 200;
 const $ = (sel) => document.querySelector(sel);
 
-const state = { offset: 0, loadToken: 0 };
+const state = { offset: 0, loadToken: 0, notice: "" };
 
 // ---------- formatting ----------
 
@@ -229,9 +229,48 @@ async function loadAll() {
     renderApps(apps, appSource);
     renderTiles(focus, idle, appCount);
     if (IS_ADMIN) renderUsers(focus, idle);
-    setStatus(`Updated ${new Date().toLocaleTimeString()}`);
+    setStatus(`${state.notice}Updated ${new Date().toLocaleTimeString()}`);
+    state.notice = "";
   } catch (err) {
     if (token === state.loadToken) setStatus(`Couldn't load: ${err.message}`, true);
+  }
+}
+
+// Admin: one row per account with a Force logout form. The form posts to the
+// dashboard route with the per-session CSRF token; the server re-checks admin.
+function renderAccounts(users) {
+  const tbody = $("#accounts-table tbody");
+  tbody.replaceChildren();
+  for (const u of users) {
+    const tr = el("tr");
+    tr.append(el("td", u.username), el("td", u.role),
+      el("td", String(u.active_sessions), "num"),
+      el("td", u.last_seen ? fmtTime(u.last_seen) : "–"));
+    const td = el("td", null, "num");
+    const form = el("form");
+    form.method = "post";
+    form.action = "/dashboard/force-logout";
+    for (const [name, value] of [["user_id", String(u.id)], ["csrf", document.body.dataset.csrf]]) {
+      const input = el("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    }
+    const self = u.id === ME.id;
+    const btn = el("button", "Force logout", "ghost danger");
+    btn.type = "submit";
+    btn.disabled = u.active_sessions === 0 && !self;
+    form.appendChild(btn);
+    form.addEventListener("submit", (ev) => {
+      const msg = self
+        ? "This ends your own logins too, including this dashboard. Continue?"
+        : `End all of ${u.username}'s logins? Their agents stop recording until they log in again.`;
+      if (!window.confirm(msg)) ev.preventDefault();
+    });
+    td.appendChild(form);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
   }
 }
 
@@ -243,6 +282,16 @@ async function loadUsers() {
     opt.value = String(u.id);
     select.appendChild(opt);
   }
+  renderAccounts(users);
+}
+
+// After a force logout the server redirects to /dashboard?revoked=name&ended=n.
+function takeRevokedNotice() {
+  const q = new URLSearchParams(window.location.search);
+  if (!q.has("revoked")) return;
+  const n = Number(q.get("ended")) || 0;
+  state.notice = `Force-logged-out ${q.get("revoked")}: ${n} login${n === 1 ? "" : "s"} ended. `;
+  history.replaceState(null, "", "/dashboard");
 }
 
 // ---------- wiring ----------
@@ -263,5 +312,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     state.offset += PAGE_SIZE;
     try { await loadEvents(state.loadToken); } catch (err) { setStatus(err.message, true); }
   });
+  takeRevokedNotice();
   loadAll();
 });

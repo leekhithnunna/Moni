@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import argparse
 import logging
+import logging.handlers
 import shutil
 import sqlite3
+import ssl
 import sys
 import time
 from collections.abc import Callable
@@ -27,7 +29,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from monitor_agent import auth, buffer, consent, sync
+from monitor_agent import auth, buffer, consent, net, sync
 from monitor_agent.collector.base import (
     ActiveWindowProvider,
     IdleProvider,
@@ -57,6 +59,10 @@ def _duration(start: datetime, end: datetime) -> int:
 
 
 # ---------- where events go ----------
+
+
+class StopSignal(Protocol):
+    def wait_for_stop(self, seconds: float) -> bool: ...
 
 
 class EventSink(Protocol):
@@ -282,9 +288,44 @@ def build_windows_collector(sink: EventSink) -> Collector:
     )
 
 
-def _startup_gate(force: bool) -> None:
+def _try_login(username: str, password: str) -> str | None:
+    """For the login dialog: None on success, else the message to show."""
+    if not username or not password:
+        return "Enter your username and password."
+    try:
+        auth.login(username, password)
+    except auth.AuthError as exc:
+        return str(exc)
+    log.info("Logged in as %s.", username.lower())
+    return None
+
+
+def _background_gate() -> None:
+    """No console (Task Scheduler / pythonw): consent and login through dialogs.
+
+    Declining or closing a dialog leaves the agent unconsented or logged out,
+    and the normal gate below then records nothing.
+    """
+    from monitor_agent import gui  # tkinter only when actually needed
+
+    try:
+        if not consent.has_consented():
+            if not gui.ask_consent(consent.NOTICE):
+                log.info("Consent declined in the dialog: nothing will be recorded.")
+                raise SystemExit(0)  # exit 0: Task Scheduler won't restart and re-ask
+            buffer.set_consent(True)
+            log.info("Consent recorded.")
+        if auth.current_session() is None:
+            gui.ask_login(buffer.get_state()["username"], _try_login)
+    except gui.GuiUnavailable as exc:
+        log.error("Can't open the consent/login window (%s).", exc)
+
+
+def _startup_gate(force: bool, background: bool = False) -> None:
     """Consent (and, interactively, login) before the loop starts."""
-    interactive = sys.stdin.isatty()
+    if background:
+        _background_gate()
+    interactive = not background and sys.stdin is not None and sys.stdin.isatty()
     if not consent.ensure_consent(interactive):
         raise SystemExit(
             "No consent on file, so nothing will be recorded. "
@@ -298,7 +339,7 @@ def _startup_gate(force: bool) -> None:
             auth.prompt_login()
     if auth.current_session() is None:
         log.info(
-            "Logged out: recording nothing. Log in from another terminal "
+            "Logged out: recording nothing. Log in from a terminal "
             "(python -m monitor_agent.auth login) and recording starts within %ss.",
             settings.poll_interval,
         )
@@ -306,7 +347,7 @@ def _startup_gate(force: bool) -> None:
 
 def _final_sync() -> None:
     try:
-        with httpx.Client(timeout=settings.http_timeout) as client:
+        with net.make_client() as client:
             sent = sync.sync_once(client)
         if sent:
             log.info("Synced %d event(s) on shutdown.", sent)
@@ -329,14 +370,32 @@ def _ingest_terminal(
         log.warning("Terminal history read failed, will retry: %s", exc)
 
 
-def run(force: bool) -> None:
+def run(force: bool, background: bool = False) -> None:
     if sys.platform != "win32":
         raise SystemExit(
             "Only the Windows collector exists so far (CLAUDE.md section 4)."
         )
+    from monitor_agent.collector.windows import AgentInstance
+
+    instance = AgentInstance(str(settings.token_store))
+    if instance.already_running:
+        instance.close()
+        log.info("Another Monitor agent is already running for this buffer; exiting.")
+        raise SystemExit(0)
+    try:
+        _run(force, background, instance)
+    finally:
+        instance.close()
+
+
+def _run(force: bool, background: bool, instance: StopSignal) -> None:
+    try:
+        net.ssl_context()  # a bad MONITOR_CA_FILE fails now, not silently in sync
+    except (OSError, ssl.SSLError) as exc:
+        raise SystemExit(f"TLS setup failed: {exc}") from None
     buffer.init_db()
     buffer.backup_on_startup()
-    _startup_gate(force)
+    _startup_gate(force, background)
 
     sink = BufferSink()
     collector = build_windows_collector(sink)
@@ -353,11 +412,16 @@ def run(force: bool) -> None:
             "--force: records even when logged out. Those events stay local (never synced)."
         )
     log.info(
-        "Polling every %ss (idle after %ss), syncing every %ss to %s. Ctrl+C to stop.",
+        "Polling every %ss (idle after %ss), syncing every %ss to %s. %s",
         settings.poll_interval,
         settings.idle_threshold,
         settings.sync_interval,
         settings.server_url,
+        (
+            "Stop: python -m monitor_agent.collector.loop --stop"
+            if background
+            else "Ctrl+C to stop."
+        ),
     )
 
     recording: RecordingDecision | None = None
@@ -395,7 +459,9 @@ def run(force: bool) -> None:
                 # e.g. the sync client briefly locks the file; retry next poll.
                 log.warning("Buffer write failed, will retry: %s", exc)
             elapsed = time.monotonic() - started
-            time.sleep(max(0.0, settings.poll_interval - elapsed))
+            if instance.wait_for_stop(max(0.0, settings.poll_interval - elapsed)):
+                log.info("Stop requested; stopping...")
+                break
     except KeyboardInterrupt:
         log.info("Stopping...")
     finally:
@@ -501,23 +567,61 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="testing: also record while logged out (those events are never synced)",
     )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="no console (Task Scheduler/pythonw): dialogs for consent+login, log to AGENT_LOG",
+    )
+    parser.add_argument(
+        "--stop",
+        action="store_true",
+        help="ask the running agent to flush its events and exit",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
+    # pythonw gives no stdin/stderr at all: run as background even without the flag.
+    background = args.background or sys.stderr is None or sys.stdin is None
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    _setup_logging(args.verbose, background)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # no per-request INFO lines
     # Window titles can hold any Unicode; never crash on a legacy console encoding.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
 
-    if args.report:
+    if args.stop:
+        stop_agent()
+    elif args.report:
         report(args.limit, args.source)
+    elif background:
+        try:
+            run(args.force, background=True)
+        except Exception:
+            log.exception("Agent crashed")
+            raise
     else:
         run(args.force)
+
+
+def stop_agent() -> None:
+    from monitor_agent.collector.windows import request_stop
+
+    if request_stop(str(settings.token_store)):
+        print("Stop requested. The agent flushes open events and exits within seconds.")
+    else:
+        raise SystemExit("No running Monitor agent found for this buffer.")
+
+
+def _setup_logging(verbose: bool, background: bool) -> None:
+    level = logging.DEBUG if verbose else logging.INFO
+    fmt = "%(asctime)s %(levelname)s %(message)s"
+    if not background:
+        logging.basicConfig(level=level, format=fmt, datefmt="%H:%M:%S")
+        return
+    settings.agent_log.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(
+        settings.agent_log, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    )
+    logging.basicConfig(level=level, format=fmt, handlers=[handler])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
     python -m monitor_server.manage list-users
     python -m monitor_server.manage set-password alice
     python -m monitor_server.manage set-role alice admin
+    python -m monitor_server.manage force-logout alice          # revoke every login
 
 Add --password-stdin to read the password from stdin instead of prompting.
 """
@@ -17,6 +18,7 @@ import logging
 import re
 import sqlite3
 import sys
+from datetime import UTC, datetime, timedelta
 
 from monitor_server import auth, config, db
 
@@ -114,10 +116,21 @@ def set_password(conn: sqlite3.Connection, username: str, password: str) -> None
         (auth.hash_password(password), user_id),
     )
     # A password change ends every session, revoking existing tokens.
-    conn.execute(
+    revoke_sessions(conn, user_id)
+
+
+def revoke_sessions(conn: sqlite3.Connection, user_id: int) -> int:
+    """End every open session of a user. Their tokens (agents and dashboard) stop
+    working on the next request. Returns how many sessions were ended."""
+    cur = conn.execute(
         "UPDATE auth_sessions SET logout_at = ? WHERE user_id = ? AND logout_at IS NULL",
         (db.now_iso(), user_id),
     )
+    return cur.rowcount
+
+
+def force_logout(conn: sqlite3.Connection, username: str) -> int:
+    return revoke_sessions(conn, _require_user(conn, username))
 
 
 def set_role(conn: sqlite3.Connection, username: str, role: str) -> None:
@@ -127,11 +140,22 @@ def set_role(conn: sqlite3.Connection, username: str, role: str) -> None:
     conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
 
 
+def _live_since() -> str:
+    """Sessions that opened before this can only hold expired tokens."""
+    hours = config.settings.jwt_expiry_hours
+    return (
+        (datetime.now(UTC) - timedelta(hours=hours)).replace(microsecond=0).isoformat()
+    )
+
+
 def list_users(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT u.id, u.username, u.role, u.display_name, u.created_at, "
-        "(SELECT MAX(last_seen) FROM devices d WHERE d.user_id = u.id) AS last_seen "
-        "FROM users u ORDER BY u.username"
+        "(SELECT MAX(last_seen) FROM devices d WHERE d.user_id = u.id) AS last_seen, "
+        "(SELECT COUNT(*) FROM auth_sessions s WHERE s.user_id = u.id "
+        " AND s.logout_at IS NULL AND s.login_at >= ?) AS active_sessions "
+        "FROM users u ORDER BY u.username",
+        (_live_since(),),
     ).fetchall()
 
 
@@ -157,6 +181,11 @@ def main(argv: list[str] | None = None) -> None:
     role.add_argument("username")
     role.add_argument("role", choices=config.ROLES)
 
+    out = sub.add_parser(
+        "force-logout", help="revoke all of a user's logins (agents + dashboard)"
+    )
+    out.add_argument("username")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     db.init_db()
@@ -180,11 +209,15 @@ def main(argv: list[str] | None = None) -> None:
         elif args.cmd == "list-users":
             with db.connect() as conn:
                 rows = list_users(conn)
-            print(f"{'ID':>4}  {'USERNAME':<20} {'ROLE':<6} {'LAST SEEN':<26} CREATED")
+            print(
+                f"{'ID':>4}  {'USERNAME':<20} {'ROLE':<6} {'LOGINS':>6}  "
+                f"{'LAST SEEN':<26} CREATED"
+            )
             for r in rows:
                 print(
                     f"{r['id']:>4}  {r['username']:<20} {r['role']:<6} "
-                    f"{r['last_seen'] or '-':<26} {r['created_at']}"
+                    f"{r['active_sessions']:>6}  {r['last_seen'] or '-':<26} "
+                    f"{r['created_at']}"
                 )
         elif args.cmd == "set-password":
             password = read_new_password(args.password_stdin)
@@ -195,6 +228,15 @@ def main(argv: list[str] | None = None) -> None:
             with db.connect() as conn:
                 set_role(conn, args.username, args.role)
             log.info("Role updated.")
+        elif args.cmd == "force-logout":
+            with db.connect() as conn:
+                ended = force_logout(conn, args.username)
+            log.info(
+                "Ended %d login(s) for '%s'. Their agents stop syncing and recording "
+                "at the next sync; they must log in again.",
+                ended,
+                normalize_username(args.username),
+            )
     except UserError as exc:
         raise SystemExit(f"Error: {exc}") from None
 

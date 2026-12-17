@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -114,3 +115,27 @@ def read_session_cookie(value: str | None) -> str | None:
         return None
     token = data.get("t") if isinstance(data, dict) else None
     return token if isinstance(token, str) else None
+
+
+# ---------- CSRF token for the dashboard's form posts ----------
+
+_CSRF_SALT = "monitor-dashboard-csrf"
+
+
+def csrf_token(session_id: int) -> str:
+    """Bound to one dashboard session; a page on another site can't read or forge it."""
+    return URLSafeTimedSerializer(
+        config.settings.session_secret, salt=_CSRF_SALT
+    ).dumps(session_id)
+
+
+def csrf_valid(token: str | None, session_id: int) -> bool:
+    if not token:
+        return False
+    try:
+        value = URLSafeTimedSerializer(
+            config.settings.session_secret, salt=_CSRF_SALT
+        ).loads(token, max_age=session_cookie_max_age())
+    except BadSignature:
+        return False
+    return isinstance(value, int) and hmac.compare_digest(str(value), str(session_id))
