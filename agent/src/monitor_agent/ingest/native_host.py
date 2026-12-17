@@ -1,8 +1,9 @@
 """Browser native-messaging host (Phase 3).
 
-The Chromium extension (extension/chromium) launches this process through
-chrome.runtime.connectNative("com.monitor.agent") and sends one message per
-active-tab change:
+The browser extensions (extension/chromium for Chrome/Edge/Brave,
+extension/firefox for Firefox) launch this process through
+runtime.connectNative("com.monitor.agent") and send one message per active-tab
+change, in the same shape for every browser:
 
     {"browser": "chrome", "url": "https://...", "title": "...", "ts": 1734420000000}
 
@@ -51,7 +52,12 @@ HOST_NAME = "com.monitor.agent"
 MAX_MESSAGE_BYTES = 1024 * 1024  # anything larger is not a tab update
 _MAX_TITLE_CHARS = 1024
 _MAX_CLOCK_SKEW = timedelta(seconds=60)
-_KNOWN_BROWSERS = {"chrome.exe": "chrome", "msedge.exe": "edge", "brave.exe": "brave"}
+_KNOWN_BROWSERS = {
+    "chrome.exe": "chrome",
+    "msedge.exe": "edge",
+    "brave.exe": "brave",
+    "firefox.exe": "firefox",
+}
 _BROWSER_NAMES = set(_KNOWN_BROWSERS.values()) | {"chromium"}
 
 Clock = Callable[[], datetime]
@@ -256,6 +262,15 @@ def detect_browser(reported: object) -> str:
     )
 
 
+def caller(args: list[str]) -> str:
+    """Who launched us, for the log. Chromium passes the extension origin
+    (chrome-extension://<id>/); Firefox passes the host manifest path, then the
+    extension's gecko id."""
+    if len(args) >= 2 and not args[0].startswith("chrome-extension://"):
+        return args[1]
+    return args[0] if args else "?"
+
+
 def serve(stream: BinaryIO, tracker: BrowserTracker, browser: str | None = None) -> int:
     """Read messages until EOF, feeding the tracker. Returns messages handled."""
     handled = 0
@@ -329,10 +344,7 @@ def build_tracker() -> BrowserTracker:
 
 def main() -> None:
     _setup_logging()
-    # Chrome passes the calling extension's origin as the first argument.
-    log.info(
-        "Native host started (caller %s)", sys.argv[1] if len(sys.argv) > 1 else "?"
-    )
+    log.info("Native host started (caller %s)", caller(sys.argv[1:]))
     buffer.init_db()
     tracker = build_tracker()
     watcher = _Watcher(tracker, settings.poll_interval)

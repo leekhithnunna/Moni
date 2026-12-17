@@ -259,7 +259,7 @@ The log is at `agent\data\logs\agent.log` (`AGENT_LOG`). `-Stop` (or
 Ctrl+C: it closes open events, makes a final sync and checkpoints the DB. Ending
 the task in Task Scheduler kills the process instead, so the event in progress is lost.
 
-## Browser tabs (Chrome, Edge, Brave)
+## Browser tabs (Chrome, Edge, Brave, Firefox)
 
 The extension in `extension\chromium` reports the active tab of the focused browser
 window to a small **native host** program. The browser starts that program, and it
@@ -338,6 +338,44 @@ event list shows `chrome · github.com` and similar.
   titles. For more detail, run `setx NATIVE_HOST_DEBUG 1` and restart the browser.
 - A tab counts only while its browser window has focus. Tabs left open less than
   `BROWSER_MIN_EVENT_SEC` (1 s) are skipped, and so is time after you go idle.
+
+### Firefox
+
+`extension\firefox` is the same extension for Firefox (Manifest V2 with a persistent
+background page, so its connection to the agent isn't dropped while you read a
+page). It has a fixed add-on id, `tab-activity@monitor-agent.local`, and the
+Firefox host manifest allows exactly that id (`"allowed_extensions"`, not Chromium's
+`"allowed_origins"`). Events are stored as `source='browser'`, app `firefox`, with
+the same URL cutting and redaction. Private windows are never seen.
+
+1. **Register the Firefox host** (no admin needed; reads the id from the extension's manifest):
+
+   ```powershell
+   pwsh -ExecutionPolicy Bypass -File "L:\My Drive\Monitor\agent\scripts\register_native_host.ps1" -Firefox
+   # Chromium browsers too, in one go:  ... -Firefox -ExtensionId <chromium-id>
+   ```
+
+   It writes `%LOCALAPPDATA%\Monitor\native-host\com.monitor.agent.firefox.json` and
+   points `HKCU\Software\Mozilla\NativeMessagingHosts\com.monitor.agent` at it.
+   Undo with `-Uninstall -Firefox`.
+2. **Load the add-on:** open `about:debugging#/runtime/this-firefox`, click
+   **Load Temporary Add-on…**, and pick `extension\firefox\manifest.json`. A temporary
+   add-on stays until Firefox restarts; load it again after a restart. (A permanent
+   install needs the add-on signed by Mozilla, for example as an unlisted add-on on
+   addons.mozilla.org.)
+3. **Confirm the id:** the add-on's card shows **Extension ID
+   `tab-activity@monitor-agent.local`**. If it shows something else, register with
+   `-GeckoId <that id>`.
+4. **Check it:** with the agent logged in and the collector loop running, switch
+   between a few Firefox tabs, then click into another app. Then run
+   `python -m monitor_agent.collector.loop --report --source browser` and look for
+   rows with app `firefox`. Within `SYNC_INTERVAL` they're on the dashboard
+   (Source = Browser).
+
+If nothing shows up, click **Inspect** on the add-on's card in `about:debugging`
+and look at the Console. "No such native application com.monitor.agent" means the
+registry key or manifest is missing; run step 1 again. Also check
+`agent\data\logs\native_host.log`: each start logs the calling add-on id.
 
 ## Terminal commands (PowerShell history)
 
