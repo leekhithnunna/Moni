@@ -1,0 +1,9 @@
+{
+  "name": "com.monitor.agent",
+  "description": "Monitor agent: browser tab activity",
+  "path": "C:\Users\<you>\AppData\Local\Monitor\native-host\monitor_native_host.cmd",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://<extension-id>/"
+  ]
+}

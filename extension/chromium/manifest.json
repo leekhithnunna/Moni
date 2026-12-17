@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Monitor: tab activity",
+  "short_name": "Monitor",
+  "version": "0.3.0",
+  "description": "Reports which tab is active in the focused window to the Monitor agent on this computer. Only works while you are logged in to the agent.",
+  "minimum_chrome_version": "116",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["tabs", "nativeMessaging"],
+  "incognito": "not_allowed"
+}
