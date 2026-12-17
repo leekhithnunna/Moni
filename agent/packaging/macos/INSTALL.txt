@@ -1,0 +1,43 @@
+Monitor agent for macOS
+=======================
+
+This app records which apps and windows you use, browser tabs (with the
+extension) and zsh/bash commands, and sends them to the Monitor server you were
+given. The server's admin can see your activity. Nothing is recorded until you
+accept the notice and log in, and nothing while you are logged out.
+
+Install
+  1. Drag "Monitor Agent" onto the Applications shortcut in this window.
+  2. Open Applications and double-click "Monitor Agent".
+     macOS says it can't check the app for malicious software, because it isn't
+     notarized with a paid Apple developer account. To allow it once:
+       - macOS 15 and later: click Done, then open System Settings > Privacy &
+         Security, scroll down to "Monitor Agent was blocked..." and click
+         Open Anyway, enter your password, then Open.
+       - macOS 14 and earlier: Control-click the app > Open > Open.
+  3. Enter the server address you were given (and the ca.pem file, only if you
+     were sent one). Then read the notice, click "I agree" and log in.
+
+The app has no window or Dock icon; it starts by itself at every login.
+
+Window titles: macOS hides other apps' window titles until you allow
+System Settings > Privacy & Security > Screen Recording > Monitor Agent.
+The agent never captures the screen; this is only how macOS gates titles.
+Without it, the app name is recorded with an empty title.
+
+Browser tabs (optional): the app already connected itself to your browsers;
+copy the "extension" folder from this window to Documents, then
+  Chrome / Edge / Brave: chrome://extensions > Developer mode > Load unpacked >
+    pick extension/chromium
+  Firefox: about:debugging > This Firefox > Load Temporary Add-on > pick
+    extension/firefox/manifest.json (redo after a Firefox restart)
+
+Commands (Terminal):
+  A="/Applications/Monitor Agent.app/Contents/MacOS/monitor-agent"
+  "$A" status       "$A" logout (pause)       "$A" login (resume)
+
+Remove:
+  "$A" service uninstall; "$A" register --uninstall
+  then drag Monitor Agent to the Trash. Your data stays in
+  ~/Library/Application Support/Monitor (run "$A" consent --withdraw and delete
+  that folder to remove it too).

@@ -168,8 +168,24 @@ def test_register_cli_writes_only_installed_browsers(
 def test_register_cli_needs_something_to_do(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    with pytest.raises(SystemExit, match="Nothing to register"):
-        rh.main([])
+    with pytest.raises(SystemExit, match="No supported browser found"):
+        rh.main([])  # nothing installed in an empty home
+
+
+def test_plain_register_uses_the_bundled_extensions(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    for browser in ("brave", "firefox"):
+        (tmp_path / rh._PROFILE_ROOTS["linux"][browser]).mkdir(parents=True)
+    rh.main([])
+    brave = json.loads(rh.manifest_path("brave", "linux", tmp_path, {}).read_text())
+    firefox = json.loads(rh.manifest_path("firefox", "linux", tmp_path, {}).read_text())
+    assert brave["allowed_origins"] == [
+        f"chrome-extension://{hm.CHROMIUM_EXTENSION_ID}/"
+    ]
+    assert firefox["allowed_extensions"] == [hm.FIREFOX_EXTENSION_ID]
+    assert not rh.manifest_path("chrome", "linux", tmp_path, {}).exists()
 
 
 def test_list_writes_nothing(tmp_path, monkeypatch, capsys):

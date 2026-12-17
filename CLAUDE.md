@@ -231,6 +231,11 @@ Monitor/
     scripts/
       register_native_host.ps1   # Phase 3
       install_agent_task.ps1     # Task Scheduler at-logon task (-Stop/-Status/-Uninstall)
+    packaging/             # PyInstaller spec + build_{windows.ps1,macos.sh,linux.sh}
+      build_config.py      # names, hidden imports, installer files (spec + checks)
+      check_build.py       # spec/installer/version/extension-id check (no build)
+      windows/ macos/ linux/   # install.ps1+install.cmd+.iss / INSTALL.txt / install.sh
+    requirements-build.txt # build-only: -r requirements.txt + pyinstaller
   extension/               # Phase 3: chromium/ and firefox/
   tests/
     agent/                 # test_collector.py etc.
@@ -446,7 +451,23 @@ Build strictly in order; don't start a phase until the previous one runs.
     MONITOR_SERVER_URL (+ CA copied to `ca.pem`) into that `.env` and reloads
     settings in place; a frozen first launch without a URL asks (GUI or console)
     before anything else — cancel = exit, nothing recorded.
-  - **B — PyInstaller build + per-OS installers: NEXT.**
+  - **B — PyInstaller build + per-OS installers: DONE.** `agent/packaging/`:
+    one spec (`monitor_agent.spec`, driven by `build_config.py`) — Windows onedir
+    with `monitor-agent.exe` (console: CLI + native host) + `monitor-agentw.exe`
+    (windowless: sign-in task); macOS `Monitor Agent.app` (LSUIElement, ad-hoc
+    signed) in a .dmg; Linux onefile in a tarball. `build_windows.ps1` /
+    `build_macos.sh` / `build_linux.sh` (separate build venv from
+    `requirements-build.txt`, build dirs outside Drive, `-DryRun`/`--dry-run`) run
+    `check_build.py` first. Installers (`windows/install.ps1` + `install.cmd`,
+    `windows/monitor-agent.iss` for Inno Setup, `linux/install.sh`, macOS
+    drag-to-Applications) all run `monitor-agent setup` = configure → register
+    (every installed browser) → service install (which then shows consent + login).
+    A frozen double-click: `setup` first time, then `run --background`. Native host:
+    registration targets the console exe; a windowless start reopens the OS stdin
+    handle. The Chromium extension has a fixed id (public `key` in its manifest):
+    `host_manifest.CHROMIUM_EXTENSION_ID`, so `register` needs no options.
+    Only the Windows package is built and tested here; mac/linux are built on
+    those OSes. Unsigned: SmartScreen / Gatekeeper steps in README.
 - **Phase 5 — Polish & deploy (split 5A/5B).**
   - **5A — deploy & ops: DONE.** Server TLS switch (`SSL_CERTFILE`/`SSL_KEYFILE`,
     `scripts/make_dev_cert.py` local CA; README: Caddy + Let's Encrypt or
@@ -483,6 +504,12 @@ python -m monitor_agent.collector.loop            # consent + login, then record
 python -m monitor_agent.collector.loop --force    # record without login (testing only)
 python -m monitor_agent.collector.loop --report   # recent buffered events as a table
 .\scripts\install_agent_task.ps1                  # background at sign-in (-Stop/-Status/-Uninstall)
+python -m monitor_agent --help                    # the single CLI (= frozen monitor-agent)
+
+# ----- PACKAGES (each on its own OS; outputs land outside Drive) -----
+.\packaging\build_windows.ps1 [-DryRun]           # zip + install.cmd (+ Inno setup.exe)
+./packaging/build_macos.sh [--dry-run]            # .app in a .dmg
+./packaging/build_linux.sh [--dry-run]            # onefile in a tarball + install.sh
 ```
 
 - Stop the loop with **Ctrl+C** (not by closing the window) so open events flush;

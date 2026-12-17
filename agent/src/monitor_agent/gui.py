@@ -172,3 +172,13 @@ def ask_server(current_url: str, try_save: Callable[[str, str], str | None]) -> 
     url_entry.focus_set()
     root.mainloop()
     return result["ok"]
+
+
+def message(text: str, error: bool = False) -> None:
+    """A plain OK box, for setup run without a terminal (double-clicked app)."""
+    from tkinter import messagebox
+
+    root = _root()
+    root.withdraw()
+    (messagebox.showerror if error else messagebox.showinfo)(TITLE, text, parent=root)
+    root.destroy()

@@ -123,7 +123,7 @@ def write_config(
 def probe(url: str) -> str | None:
     """None if the server answers over the (now configured) TLS settings, else why not."""
     try:
-        with net.client() as client:
+        with net.make_client() as client:
             client.get(url + PROBE_PATH)
     except httpx.ConnectError as exc:
         text = str(exc)

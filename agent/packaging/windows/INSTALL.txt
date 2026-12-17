@@ -1,0 +1,36 @@
+Monitor agent for Windows
+=========================
+
+This program records which apps and windows you use, browser tabs (with the
+extension) and PowerShell commands, and sends them to the Monitor server you
+were given. The server's admin can see your activity. Nothing is recorded until
+you accept the notice and log in, and nothing while you are logged out.
+
+Install (no admin rights needed)
+  1. Right-click the zip > Properties > tick "Unblock" > OK  (optional, fewer warnings)
+  2. Extract the whole zip (right-click > Extract All).
+  3. Double-click install.cmd.
+     - "Do you want to run this file?" > Run
+     - "Windows protected your PC" > More info > Run anyway
+       (shown because this program isn't signed with a paid certificate)
+  4. Enter the server address you were given (and the ca.pem file, only if you
+     were sent one), then read the notice, click "I agree" and log in.
+
+It starts by itself at every sign-in.
+
+Browser tabs (optional): the installer already connected the agent to your
+browsers; you only load the extension from the "extension" folder of this zip.
+  Chrome / Edge / Brave: open chrome://extensions (edge://extensions,
+    brave://extensions), turn on Developer mode, "Load unpacked", pick
+    extension\chromium. Keep that folder (e.g. move it to Documents first).
+  Firefox: about:debugging > This Firefox > Load Temporary Add-on > pick
+    extension\firefox\manifest.json (temporary: redo after a Firefox restart).
+
+Commands (in PowerShell):
+  & "$env:LOCALAPPDATA\Programs\Monitor\monitor-agent.exe" status
+  & "$env:LOCALAPPDATA\Programs\Monitor\monitor-agent.exe" logout      # pause
+  & "$env:LOCALAPPDATA\Programs\Monitor\monitor-agent.exe" login       # resume
+
+Remove: Settings > Apps > Installed apps > Monitor Agent > Uninstall.
+To also withdraw consent and delete your data:
+  powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Monitor\install.ps1" -Uninstall -RemoveData

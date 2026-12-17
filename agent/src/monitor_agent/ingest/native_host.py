@@ -329,12 +329,46 @@ def _setup_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def _binary_stdin() -> BinaryIO:
-    if sys.platform == "win32":
-        import msvcrt
+class NoStdinError(RuntimeError):
+    pass
 
-        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
-    return sys.stdin.buffer
+
+def _binary_stdin(stdin: object = None, platform: str | None = None) -> BinaryIO:
+    """The browser's pipe, in binary mode.
+
+    A windowless build (monitor-agentw.exe, pythonw) starts with sys.stdin = None
+    even when the browser handed it a pipe, so fall back to the OS-level handle.
+    The registered launcher uses the console build anyway (runtime.console_executable).
+    """
+    stdin = sys.stdin if stdin is None else stdin
+    platform = platform or sys.platform
+    if stdin is not None and getattr(stdin, "buffer", None) is not None:
+        if platform == "win32":
+            import msvcrt
+
+            msvcrt.setmode(stdin.fileno(), os.O_BINARY)
+        return stdin.buffer
+    return _stdin_from_os(platform)
+
+
+def _stdin_from_os(platform: str) -> BinaryIO:
+    try:
+        if platform == "win32":
+            import ctypes
+            import msvcrt
+
+            handle = ctypes.windll.kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+            if handle in (0, -1, None):
+                raise OSError("no standard input handle")
+            fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        else:
+            fd = 0
+        return os.fdopen(fd, "rb", buffering=0)
+    except OSError as exc:
+        raise NoStdinError(
+            f"No stdin from the browser ({exc}). Register the host with the console "
+            "build: monitor-agent register"
+        ) from exc
 
 
 def build_tracker() -> BrowserTracker:
@@ -373,6 +407,8 @@ def main(argv: list[str] | None = None) -> None:
     except (ProtocolError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         log.error("Bad message from browser, exiting: %s", exc)
         tracker.flush()
+    except NoStdinError as exc:
+        log.error("%s", exc)
     finally:
         watcher.stop_event.set()
 

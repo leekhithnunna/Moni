@@ -1,5 +1,6 @@
 """Register the browser native-messaging host on Windows, macOS or Linux.
 
+    python -m monitor_agent.ingest.register_host          # every installed browser
     python -m monitor_agent.ingest.register_host --extension-id <32 letters a-p>
     python -m monitor_agent.ingest.register_host --firefox
     python -m monitor_agent.ingest.register_host --extension-id <id> --firefox
@@ -19,8 +20,9 @@ launcher runs the executable itself: `<exe> native-host`. Per OS:
   keys pointing at them (same result as scripts/register_native_host.ps1).
 
 Chromium browsers get "allowed_origins" (the extension id); Firefox gets
-"allowed_extensions" (the gecko id) — see host_manifest.py. Without --browser,
-only browsers that look installed (their profile folder exists) are registered.
+"allowed_extensions" (the gecko id) — see host_manifest.py. Both extensions have
+fixed ids, so with no options every browser that looks installed (its profile
+folder exists) is registered for the bundled extensions.
 """
 
 from __future__ import annotations
@@ -270,7 +272,8 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
         "--extension-id",
         action="append",
         default=[],
-        help="Chromium extension id (repeatable)",
+        help=f"Chromium extension id (repeatable; default: the bundled "
+        f"{hm.CHROMIUM_EXTENSION_ID})",
     )
     parser.add_argument(
         "--firefox", action="store_true", help="also register for Firefox"
@@ -294,13 +297,18 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     try:
         if args.uninstall:
             browsers = args.browser or list(ALL_BROWSERS)
-            for item in uninstall(platform, home, env, browsers) or [
-                "nothing to remove"
-            ]:
+            removed = uninstall(platform, home, env, browsers)
+            for item in removed:
                 print(f"Removed {item}")
+            if not removed:
+                print("No browser host registration found; nothing to remove.")
             return
+        explicit = bool(args.extension_id or args.firefox or args.gecko_id)
         if args.browser:
             browsers = list(args.browser)
+        elif not explicit:
+            # Plain `register`: every installed browser, with the bundled extensions.
+            browsers = installed_browsers(platform, home)
         else:
             found = installed_browsers(platform, home)
             browsers = (
@@ -312,15 +320,18 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
                 browsers.append("firefox")
         if not browsers:
             raise RegisterError(
-                "Nothing to register: pass --extension-id <id> (Chromium browsers) "
-                "and/or --firefox, or name browsers with --browser."
+                "No supported browser found (Chrome, Chromium, Edge, Brave, Firefox). "
+                "Start the browser once, or name it with --browser."
             )
         plan = make_plan(
             platform=platform,
             home=home,
             env=env,
-            python=sys.executable,  # the frozen executable itself when frozen
-            extension_ids=args.extension_id,
+            # frozen: the console build itself (the host needs a real stdin)
+            python=(
+                runtime.console_executable() if runtime.is_frozen() else sys.executable
+            ),
+            extension_ids=args.extension_id or [hm.CHROMIUM_EXTENSION_ID],
             browsers=browsers,
             gecko_id=args.gecko_id,
             frozen=runtime.is_frozen(),

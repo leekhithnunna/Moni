@@ -102,3 +102,16 @@ def windowless_executable(executable: str | None = None) -> str:
     return (
         str(sibling) if exe.suffix.lower() == ".exe" and sibling.exists() else str(exe)
     )
+
+
+def console_executable(executable: str | None = None) -> str:
+    """Frozen Windows: the console build (monitor-agent.exe) even when called from
+    the windowless copy. The browser host needs it: a windowless program gets no
+    sys.stdin, and stdin is the native-messaging channel."""
+    original = executable or sys.executable
+    exe = Path(original)
+    if exe.suffix.lower() == ".exe" and exe.stem.endswith(WINDOWLESS_SUFFIX):
+        sibling = exe.with_name(exe.stem[: -len(WINDOWLESS_SUFFIX)] + exe.suffix)
+        if sibling.exists():
+            return str(sibling)
+    return original

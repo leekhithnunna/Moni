@@ -1,6 +1,7 @@
 """One command for everything, so a single frozen executable can do it all.
 
     monitor-agent [run] [--background|--report|--stop|--force|-v]
+    monitor-agent setup [--server-url URL] [--ca-file ca.pem]   # what installers run
     monitor-agent configure | login | logout | status | consent
     monitor-agent register ... | service ACTION | native-host
 
@@ -82,6 +83,107 @@ def _auth(action: str) -> Callable[[list[str], str], None]:
     return handler
 
 
+def _interactive() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty())
+
+
+def _say(text: str, error: bool = False) -> None:
+    """Print; without a terminal (double-clicked app, installer) also show a box."""
+    print(text, file=sys.stderr if error else sys.stdout)
+    if _interactive():
+        return
+    from monitor_agent import gui
+
+    try:
+        gui.message(text, error)
+    except gui.GuiUnavailable:
+        pass
+
+
+def setup_location_problem(
+    executable: str | None = None, platform: str | None = None
+) -> str | None:
+    """macOS: the service must point at the app's final place, not the disk image
+    or the randomised path Gatekeeper runs quarantined downloads from."""
+    exe = executable or sys.executable
+    if (platform or sys.platform) == "darwin" and runtime.is_frozen():
+        if exe.startswith("/Volumes/") or "/AppTranslocation/" in exe:
+            return (
+                "Move “Monitor Agent” into the Applications folder first, then open it "
+                "from there."
+            )
+    return None
+
+
+def _setup(args: list[str], prog: str) -> None:
+    import argparse
+    from pathlib import Path
+
+    from monitor_agent import configure
+
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description="First-time setup: server address, browser host, background "
+        "service. The service then shows the consent notice and the login; nothing "
+        "is recorded before both.",
+    )
+    parser.add_argument("--server-url", help="skip the question (installers pass this)")
+    parser.add_argument("--ca-file", type=Path, help="CA for a LAN test server")
+    parser.add_argument(
+        "--reconfigure", action="store_true", help="ask for the server again"
+    )
+    parser.add_argument("--no-register", action="store_true", help="skip browser tabs")
+    parser.add_argument(
+        "--no-service", action="store_true", help="don't install the service"
+    )
+    opts = parser.parse_args(args)
+    base = prog.rsplit(" ", 1)[0]
+
+    problem = setup_location_problem()
+    if problem:
+        _say(problem, error=True)
+        raise SystemExit(1)
+
+    # 1. Which server (writes .env; records nothing).
+    if opts.server_url:
+        try:
+            _, warnings = configure.apply(opts.server_url, opts.ca_file)
+        except configure.ConfigError as exc:
+            _say(str(exc), error=True)
+            raise SystemExit(1) from exc
+        for warning in warnings:
+            print("Warning:", warning)
+    elif opts.reconfigure or configure.needs_configuration():
+        ok = (
+            configure.configure_console()
+            if _interactive()
+            else configure.configure_gui()
+        )
+        if not ok:
+            _say("Setup cancelled. Nothing was installed and nothing is recorded.")
+            raise SystemExit(1)
+
+    # 2. Browser tabs: every installed browser, bundled extension ids. Optional.
+    if not opts.no_register:
+        try:
+            _register([], f"{base} register")
+        except SystemExit as exc:
+            print(f"Browser tabs skipped: {exc}")
+
+    # 3. Background service; starting it opens the consent notice, then the login.
+    if not opts.no_service:
+        try:
+            _service(["install"], f"{base} service")
+        except SystemExit as exc:
+            _say(f"Installing the background service failed: {exc}", error=True)
+            raise
+        _say(
+            "Monitor agent is set up and starts at every login.\n\n"
+            "Next, a window shows the consent notice. Nothing is recorded until you "
+            "accept it and log in."
+        )
+
+
 def _consent(args: list[str], prog: str) -> None:
     from monitor_agent import consent
 
@@ -90,6 +192,9 @@ def _consent(args: list[str], prog: str) -> None:
 
 COMMANDS: dict[str, Command] = {
     "run": Command("record and sync (default; --background, --report, --stop)", _run),
+    "setup": Command(
+        "first-time setup: configure + register + service install", _setup
+    ),
     "configure": Command("set the server address and optional CA file", _configure),
     "login": Command(
         "log in (shows the consent notice first if needed)", _auth("login")
@@ -119,6 +224,7 @@ def usage(prog: str) -> str:
         *(f"  {name:<{width}}  {cmd.summary}" for name, cmd in COMMANDS.items()),
         "",
         f"With no command, `run` is used. `{prog} <command> --help` for its options.",
+        f"`{prog} --version` prints the version.",
     ]
     return "\n".join(lines)
 
@@ -147,6 +253,16 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] in (["-h"], ["--help"], ["help"]):
         print(usage(prog))
         return
+    if argv[:1] == ["--version"]:
+        from monitor_agent import __version__
+
+        print(f"monitor-agent {__version__}")
+        return
+    if not argv and runtime.is_frozen() and not _interactive():
+        # Double-clicked app: first time -> setup; afterwards -> the background agent.
+        from monitor_agent import configure
+
+        argv = ["setup"] if configure.needs_configuration() else ["run", "--background"]
     name, rest = split(argv)
     COMMANDS[name].handler(rest, f"{prog} {name}")
 

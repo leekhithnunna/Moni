@@ -9,5 +9,6 @@
     "service_worker": "background.js"
   },
   "permissions": ["tabs", "nativeMessaging"],
-  "incognito": "not_allowed"
+  "incognito": "not_allowed",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwIGbgG6VEUhnSO0/qNLt9Nd+8D4cDujfge1fbUrPKf3Wlei/yw7bS+ZmjS4H94M60nIT7CpJg495OVPb07B2mFzVNDmVQaI6zAbQdTeFPU4UOXlHavw2hNA6VLmZHxslB2vURZ6XwfHy7BrijM6xo8lbdotdXgnJquVjMAAZhTrP8XOGrypypLK8Z9jzDzJFSnmOQMi5srKKv020QdMN0dkAqvdLAYojR3bwXsCE9UiA4/oPG9MWBpu+EgyzzmoX3kvn+uISU70m4tvMoQ2XcksAfqKpQBNpiJTanlEAB9A7EbNEJfLPkPpmEUMg/XmcwfoIQlkHF/Ij5n9H9o02DQIDAQAB"
 }

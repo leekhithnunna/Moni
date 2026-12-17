@@ -26,6 +26,10 @@ from monitor_agent.ingest.native_host import HOST_NAME
 # Must equal browser_specific_settings.gecko.id in extension/firefox/manifest.json
 # (a test checks this). A fixed id is what lets the host manifest allow it.
 FIREFOX_EXTENSION_ID = "tab-activity@monitor-agent.local"
+# Fixed by the public "key" in extension/chromium/manifest.json (sha256 of the key,
+# first 32 hex digits mapped 0-f -> a-p; a test checks this). Same id on every
+# machine, so installers can register Chrome/Edge/Brave without asking for it.
+CHROMIUM_EXTENSION_ID = "ehgecooddbpifehofiaefhjamkhhjaap"
 DESCRIPTION = "Monitor agent: browser tab activity"
 
 _CHROMIUM_ID = re.compile(r"^[a-p]{32}$")

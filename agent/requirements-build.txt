@@ -1,0 +1,4 @@
+# Build-only: what packaging/build_*.{ps1,sh} install into a separate build venv.
+# Never needed to run the agent from a checkout.
+-r requirements.txt
+pyinstaller>=6.10,<7

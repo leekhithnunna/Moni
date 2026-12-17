@@ -22,8 +22,116 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 | X-A | macOS / Linux collector + zsh/bash history | done |
 | X-B | macOS / Linux browser host + launchd / systemd background service | done |
 
+## Install for friends (no Python needed)
+
+The person running the server builds one package per OS (see
+[Build the packages](#build-the-packages)) and sends it with the **server address**
+(`https://…`), your **username and password**, and, only for a LAN test server,
+**`ca.pem`**. Every package runs the same `setup`: it asks for the server address,
+connects your browsers, installs the background start-up, and then shows the
+**consent notice** and the **login**. Nothing is recorded before you accept and log
+in, and nothing after you log out.
+
+These builds aren't signed with paid certificates, so Windows and macOS warn the
+first time. That's expected; the steps below say exactly what to click.
+
+### Windows (`monitor-agent-<version>-windows-x64.zip`)
+
+1. Optional, fewer warnings: right-click the zip → **Properties** → tick **Unblock** → OK.
+2. Right-click → **Extract All**, open the folder, double-click **`install.cmd`**.
+   - "Do you want to run this file?" → **Run**.
+   - **"Windows protected your PC"** (SmartScreen) → **More info** → **Run anyway**.
+3. A console window installs to `%LOCALAPPDATA%\Programs\Monitor` (no admin rights)
+   and asks for the server address. Then the notice opens: **I agree**, then log in.
+
+It starts at every sign-in. Remove it in **Settings → Apps → Installed apps →
+Monitor Agent**. A PowerShell user can pass everything at once:
+`.\install.cmd -ServerUrl https://monitor.example.com [-CaFile .\ca.pem]`.
+
+### macOS (`monitor-agent-<version>-macos-<arch>.dmg`)
+
+1. Open the `.dmg` and drag **Monitor Agent** onto **Applications**.
+2. Open **Applications** and double-click **Monitor Agent**. macOS says it can't
+   check it for malicious software (it isn't notarized):
+   - **macOS 15+**: click **Done**, open **System Settings → Privacy & Security**,
+     scroll to "“Monitor Agent” was blocked…", click **Open Anyway**, enter your
+     password, then **Open**.
+   - **macOS 14 and earlier**: Control-click the app → **Open** → **Open**.
+3. Enter the server address. Then the notice: **I agree**, then log in.
+4. For window titles, allow **System Settings → Privacy & Security → Screen
+   Recording → Monitor Agent** (it never captures the screen; it's how macOS gates
+   titles).
+
+The app has no window or Dock icon. Download the arm64 build for Apple Silicon and
+x86_64 for Intel Macs.
+
+### Linux (`monitor-agent-<version>-linux-x86_64.tar.gz`)
+
+```bash
+tar xzf monitor-agent-*-linux-*.tar.gz && cd monitor-agent-*/
+./install.sh            # or: ./install.sh --server-url https://monitor.example.com
+```
+
+It installs to `~/.local/lib/monitor-agent` (command `monitor-agent` in
+`~/.local/bin`), asks for the server address, and starts a systemd user service that
+shows the notice and the login. Focus time needs an X11 session (on Wayland only
+running apps and shell history are recorded). Remove with `./install.sh --uninstall`
+(add `--remove-data` to withdraw consent and delete the data).
+
+### Browser tabs, the same on every OS
+
+The installer already connected the agent to every installed browser (the extension
+IDs are fixed). Load the extension from the package's `extension` folder; copy it
+somewhere permanent first:
+- **Chrome / Edge / Brave / Chromium**: `chrome://extensions` → **Developer mode** →
+  **Load unpacked** → `extension/chromium`.
+- **Firefox**: `about:debugging` → **This Firefox** → **Load Temporary Add-on** →
+  `extension/firefox/manifest.json` (temporary: repeat after restarting Firefox).
+
+### Check that it works
+
+- `monitor-agent status` (Windows: `& "$env:LOCALAPPDATA\Programs\Monitor\monitor-agent.exe" status`;
+  macOS: `"/Applications/Monitor Agent.app/Contents/MacOS/monitor-agent" status`)
+  should say **Logged in: yes**.
+- Switch between two apps for a few seconds, wait ~15 s, then open the server address
+  in a browser and log in: today's **Window** events and the "focus time" chart show
+  them. With the extension loaded, **Source → Browser** shows the sites.
+
+| To… | Command |
+|---|---|
+| pause / resume | `monitor-agent logout` / `monitor-agent login` |
+| stop / start the background agent | `monitor-agent service stop` / `start` |
+| change the server | `monitor-agent configure` |
+| withdraw consent | `monitor-agent consent --withdraw` |
+
+### Build the packages
+
+Each package is built **on its own OS** (PyInstaller doesn't cross-compile). The
+scripts use a separate build venv (`requirements-build.txt` = agent deps +
+PyInstaller) and build outside Google Drive. `--dry-run` / `-DryRun` checks
+everything and prints the steps without building.
+
+| OS | Command (in `agent/`) | Output |
+|---|---|---|
+| Windows | `.\packaging\build_windows.ps1` | `%LOCALAPPDATA%\Monitor\build\monitor-agent-<v>-windows-x64.zip` (+ `-setup.exe` if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed) |
+| macOS | `./packaging/build_macos.sh` | `~/Library/Caches/monitor-build/monitor-agent-<v>-macos-<arch>.dmg` |
+| Linux | `./packaging/build_linux.sh` | `~/.cache/monitor-build/monitor-agent-<v>-linux-<arch>.tar.gz` |
+
+- `python packaging/check_build.py --platform <win32|darwin|linux>` checks the spec,
+  installer files, versions and the fixed extension ID without building.
+- Windows ships two programs in one folder: `monitor-agent.exe` (console: commands
+  and the browser host, which needs stdin) and `monitor-agentw.exe` (no window: the
+  sign-in task). If a host is ever started without a console, it falls back to the
+  OS-level stdin handle.
+- Linux: build on the oldest distribution you support (glibc), with `python3-tk`.
+  macOS: build with python.org Python on each architecture; the app is ad-hoc
+  signed, not notarized.
+- Signing for real (optional, paid): a Windows code-signing certificate stops
+  SmartScreen; an Apple Developer ID + notarization stops Gatekeeper.
+
 ## Join as a participant (install guide)
 
+Installing from source, with Python. Most friends should use the packages above.
 For friends whose activity will be logged. From the person running the server, get
 three things: the **server address** (`https://…`), your **username and password**,
 and, only for a LAN test server, a file called **`ca.pem`**. Then follow the section
@@ -31,9 +139,9 @@ for your system. Every system works the same way: the agent shows a notice first
 records **nothing** until you accept it and log in, and stops recording when you log
 out.
 
-Browser tabs are optional. For them, load the extension first (see
-[Browser tabs](#browser-tabs-chrome-edge-brave-firefox)) and note its 32-letter
-**extension ID** (Chrome/Edge/Brave; Firefox needs no ID).
+Browser tabs are optional (see [Browser tabs](#browser-tabs-chrome-edge-brave-firefox)).
+The Chromium extension has a fixed ID, `ehgecooddbpifehofiaefhjamkhhjaap` (pinned by
+the `key` in its manifest), so the commands below use it as is.
 
 ### Windows
 
@@ -65,7 +173,7 @@ If PowerShell says running scripts is disabled, run
 
 ```powershell
 # 4. Optional, browser tabs (add -Firefox for Firefox)
-.\scripts\register_native_host.ps1 -ExtensionId <the 32-letter id>
+.\scripts\register_native_host.ps1 -ExtensionId ehgecooddbpifehofiaefhjamkhhjaap
 ```
 
 ```powershell
@@ -106,7 +214,7 @@ sed -i '' 's|^MONITOR_SERVER_URL=.*|MONITOR_SERVER_URL=https://monitor.example.c
 sed -i '' 's|^MONITOR_CA_FILE=.*|MONITOR_CA_FILE=./ca.pem|' .env
 
 # 4. Optional, browser tabs: writes the host manifest for every browser you have
-python -m monitor_agent.ingest.register_host --extension-id <the 32-letter id> --firefox
+python -m monitor_agent.ingest.register_host   # every installed browser, fixed IDs
 
 # 5. First run: notice -> "I agree" -> log in; Ctrl+C once it says "Recording as <you>"
 python -m monitor_agent.collector.loop
@@ -145,7 +253,7 @@ sed -i 's|^MONITOR_SERVER_URL=.*|MONITOR_SERVER_URL=https://monitor.example.com|
 sed -i 's|^MONITOR_CA_FILE=.*|MONITOR_CA_FILE=./ca.pem|' .env
 
 # 4. Optional, browser tabs: writes the host manifest for every browser you have
-python -m monitor_agent.ingest.register_host --extension-id <the 32-letter id> --firefox
+python -m monitor_agent.ingest.register_host   # every installed browser, fixed IDs
 
 # 5. First run: notice -> "I agree" -> log in; Ctrl+C once it says "Recording as <you>"
 python -m monitor_agent.collector.loop
@@ -485,14 +593,16 @@ Incognito tabs are never seen. Nothing is recorded while the agent is logged out
 
 Click **Load unpacked** and pick `L:\My Drive\Monitor\extension\chromium`.
 
-**2. Copy its ID.** The extension's card shows an **ID** of 32 letters a–p. It's
-usually the same in every browser for the same folder, but check each one.
+**2. Check its ID.** The extension's card should show the ID
+**`ehgecooddbpifehofiaefhjamkhhjaap`** in every browser: the manifest pins it with a
+public `key`, so it doesn't depend on the folder. (Loaded before version 0.1.0?
+Reload it; the ID changed once, so register again.)
 
 **3. Register the native host** (agent venv must exist; no admin needed):
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File "L:\My Drive\Monitor\agent\scripts\register_native_host.ps1" -ExtensionId <id>
-# different IDs per browser? list them all:  -ExtensionId <id1>,<id2>,<id3>
+pwsh -ExecutionPolicy Bypass -File "L:\My Drive\Monitor\agent\scripts\register_native_host.ps1" -ExtensionId ehgecooddbpifehofiaefhjamkhhjaap
+# same result, any OS:  python -m monitor_agent register   (all installed browsers)
 ```
 
 The script writes the host manifest and a launcher to

@@ -1,0 +1,33 @@
+Monitor agent for Linux
+=======================
+
+This program records which apps and windows you use, browser tabs (with the
+extension) and zsh/bash commands, and sends them to the Monitor server you were
+given. The server's admin can see your activity. Nothing is recorded until you
+accept the notice and log in, and nothing while you are logged out.
+
+Install (no root needed), in a terminal in this folder:
+  ./install.sh
+Enter the server address you were given (and the path of ca.pem, only if you
+were sent one). A window then shows the notice: click "I agree" and log in.
+It starts by itself with every desktop login (systemd user service).
+
+Unsigned download: if your file manager won't run it, use the terminal command
+above; if it says "Permission denied": chmod +x install.sh monitor-agent
+
+Needs an X11 (Xorg) session for focus time and idle; on Wayland only running
+apps and shell history are recorded. Check with: echo $XDG_SESSION_TYPE
+
+Browser tabs (optional): the installer already connected the agent to your
+browsers (not Snap/Flatpak ones: they can't see it). Copy the "extension"
+folder somewhere permanent, then
+  Chrome / Chromium / Edge / Brave: chrome://extensions > Developer mode >
+    Load unpacked > pick extension/chromium
+  Firefox: about:debugging > This Firefox > Load Temporary Add-on > pick
+    extension/firefox/manifest.json (redo after a Firefox restart)
+
+Commands:
+  monitor-agent status | logout (pause) | login (resume)
+  monitor-agent service status | stop | start
+Remove:  ./install.sh --uninstall          (keeps data in ~/.config/monitor)
+         ./install.sh --uninstall --remove-data

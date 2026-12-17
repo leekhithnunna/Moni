@@ -1,0 +1,5 @@
+# Shell scripts must keep LF (they run on macOS/Linux); Windows batch files CRLF.
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
