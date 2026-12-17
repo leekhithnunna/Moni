@@ -159,6 +159,37 @@ event list shows `chrome · github.com` and similar.
 - A tab counts only while its browser window has focus. Tabs left open less than
   `BROWSER_MIN_EVENT_SEC` (1 s) are skipped, and so is time after you go idle.
 
+## Terminal commands (PowerShell history)
+
+The agent reads PowerShell's own history file, the one PSReadLine writes for
+Up-arrow recall:
+`%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt`.
+It does not capture keystrokes or terminal output. Every command is redacted before
+it's stored (tokens, `--password=…`, `$env:API_KEY = …`, `user:pass@` in URLs, and so on).
+
+No setup is needed: it's on by default and runs inside the collector loop, about
+every `SYNC_INTERVAL` seconds.
+
+```powershell
+# agent venv, in agent\
+python -m monitor_agent.collector.loop                            # log in; commands are read from now on
+# ...type some commands in another PowerShell window, wait ~15 s...
+python -m monitor_agent.collector.loop --report --source terminal # view them
+```
+
+- **Off switch:** set `TERMINAL_LOGGING=off` in `agent\.env` and restart the agent.
+  While it's off, the file isn't read at all. Turning it back on doesn't pick up
+  commands typed while it was off.
+- **Only new commands count.** History from before you logged in, or from while you
+  were logged out or the agent wasn't running, is never recorded.
+- **Times are approximate.** The history file has no timestamps, so each event's
+  time is when the agent read the command (up to one `SYNC_INTERVAL` late).
+  Terminal events have no duration; the report and dashboard show `-`.
+- A command shows up only after you press Enter. Multi-line commands (backtick
+  continuations) become one event.
+- `TERMINAL_HISTORY_PATH` points at a different file (for example, a custom
+  PSReadLine `HistorySavePath`). bash and zsh (macOS/Linux) are stubs for now.
+
 ## Open the dashboard
 
 Browse to <http://127.0.0.1:8000> and sign in.

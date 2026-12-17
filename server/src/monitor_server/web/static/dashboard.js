@@ -185,7 +185,8 @@ function appendEvents(rows) {
     const title = el("td", e.title || "", "title");
     title.title = e.title || "";
     tr.appendChild(title);
-    tr.appendChild(el("td", fmtDuration(e.duration_sec), "num"));
+    // Terminal commands are point events (history files have no durations).
+    tr.appendChild(el("td", e.source === "terminal" ? "–" : fmtDuration(e.duration_sec), "num"));
     tbody.appendChild(tr);
   }
   $("#more").hidden = rows.length < PAGE_SIZE;

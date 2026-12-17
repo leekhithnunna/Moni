@@ -36,6 +36,7 @@ from monitor_agent.collector.base import (
 )
 from monitor_agent.config import settings
 from monitor_agent.gate import RecordingDecision, decide_recording
+from monitor_agent.ingest import shell_history
 from monitor_agent.redact import redact
 
 log = logging.getLogger(__name__)
@@ -315,6 +316,19 @@ def _final_sync() -> None:
         )
 
 
+_NOT_RECORDING = RecordingDecision(False, None)
+
+
+def _ingest_terminal(
+    source: shell_history.HistorySource | None, decision: RecordingDecision
+) -> None:
+    """Read new shell-history commands; problems are logged, never fatal."""
+    try:
+        shell_history.ingest(source, decision)
+    except (OSError, sqlite3.OperationalError) as exc:
+        log.warning("Terminal history read failed, will retry: %s", exc)
+
+
 def run(force: bool) -> None:
     if sys.platform != "win32":
         raise SystemExit(
@@ -328,6 +342,11 @@ def run(force: bool) -> None:
     collector = build_windows_collector(sink)
     syncer = sync.SyncThread()
     syncer.start()
+    terminal = shell_history.default_source()
+    log.info(
+        "Terminal history: %s",
+        "on (PowerShell)" if terminal and settings.terminal_logging else "off",
+    )
 
     if force:
         log.warning(
@@ -342,6 +361,7 @@ def run(force: bool) -> None:
     )
 
     recording: RecordingDecision | None = None
+    next_terminal = 0.0  # monotonic time of the next history read
     try:
         while True:
             started = time.monotonic()
@@ -349,6 +369,7 @@ def run(force: bool) -> None:
                 decision = decide_recording(force)
                 if recording is not None and recording != decision:
                     # Logged out, or a different user: close everything under the old owner.
+                    _ingest_terminal(terminal, recording)  # commands typed until now
                     collector.stop()
                     log.info(
                         "Recording stopped (%s).", recording.owner or "local test data"
@@ -358,11 +379,18 @@ def run(force: bool) -> None:
                     if recording is None:
                         sink.owner = decision.owner
                         recording = decision
+                        # Start counting commands from now (nothing from before).
+                        _ingest_terminal(terminal, decision)
+                        next_terminal = time.monotonic() + settings.sync_interval
                         log.info(
                             "Recording as %s.",
                             decision.owner or "local test data (--force)",
                         )
                     collector.poll()
+                if time.monotonic() >= next_terminal:
+                    # Every SYNC_INTERVAL, not every poll. Logged out = file not read.
+                    _ingest_terminal(terminal, decision)
+                    next_terminal = time.monotonic() + settings.sync_interval
             except sqlite3.OperationalError as exc:
                 # e.g. the sync client briefly locks the file; retry next poll.
                 log.warning("Buffer write failed, will retry: %s", exc)
@@ -372,6 +400,10 @@ def run(force: bool) -> None:
         log.info("Stopping...")
     finally:
         syncer.stop()
+        if recording is not None:
+            _ingest_terminal(terminal, recording)  # last commands before stopping
+        # Commands typed while the agent isn't running are never recorded.
+        _ingest_terminal(terminal, _NOT_RECORDING)
         try:
             collector.stop()
         except sqlite3.OperationalError as exc:
@@ -387,7 +419,9 @@ def run(force: bool) -> None:
 # ---------- report ----------
 
 
-def _fmt_duration(seconds: int | None) -> str:
+def _fmt_duration(seconds: int | None, source: str | None = None) -> str:
+    if source == "terminal":
+        return "-"  # point events: history files have no durations
     if seconds is None:
         return "open"
     hours, rem = divmod(int(seconds), 3600)
@@ -427,7 +461,7 @@ def format_report(events: list[dict[str, Any]], width: int = 120) -> str:
             f"{ev.get('source', ''):<{cols['source']}}  "
             f"{_clip(ev.get('app_name') or '-', cols['app']):<{cols['app']}}  "
             f"{_clip(ev.get('title') or '', title_w):<{title_w}}  "
-            f"{_fmt_duration(ev.get('duration_sec')):>{cols['duration']}}"
+            f"{_fmt_duration(ev.get('duration_sec'), ev.get('source')):>{cols['duration']}}"
         )
     return "\n".join(lines)
 

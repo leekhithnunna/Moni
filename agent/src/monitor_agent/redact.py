@@ -30,6 +30,32 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
         ),
         rf"\1{REDACTED}",
     ),
+    # Basic-auth credentials inside URLs: scheme://user:secret@host
+    (re.compile(r"(://[^/\s:@]+):[^@\s/]+@"), rf"\1:{REDACTED}@"),
+    # Variables named like secrets: GITHUB_TOKEN=..., $env:API_KEY = "...", set DB_PASSWORD=...
+    (
+        re.compile(
+            r"(?i)(\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|"
+            r"PRIVATE_?KEY)[A-Z0-9_]*\s*=\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    # PowerShell: ConvertTo-SecureString (before the option rule, which would
+    # otherwise take the parenthesis as -Password's value) "plain" -AsPlainText
+    (
+        re.compile(
+            r"(?i)(ConvertTo-SecureString\s+(?:-String\s+)?)(\"[^\"]*\"|'[^']*'|\S+)"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    # Command-line options carrying secrets: --password x, -Password x, --token=x
+    (
+        re.compile(
+            r"(?i)((?:^|\s)--?(?:password|passwd|pwd|token|secret|api[-_]?key|access[-_]?key|"
+            r"client[-_]?secret|auth[-_]?token)(?:=|\s+))(\"[^\"]*\"|'[^']*'|\S+)"
+        ),
+        rf"\1{REDACTED}",
+    ),
     # key=value / key: value assignments
     (
         re.compile(

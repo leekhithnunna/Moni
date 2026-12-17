@@ -37,6 +37,18 @@ class Settings:
     sync_batch_size: int
     browser_min_event_sec: float
     native_host_log: Path
+    terminal_logging: bool
+    terminal_history_path: Path | None  # None = the platform default
+
+
+def _flag(value: str) -> bool:
+    """on/off switches: on, true, yes, 1 -> True; off, false, no, 0, empty -> False."""
+    normalized = value.strip().lower()
+    if normalized in ("1", "on", "true", "yes"):
+        return True
+    if normalized in ("0", "off", "false", "no", ""):
+        return False
+    raise ValueError(f"Expected on/off, got {value!r}")
 
 
 def load_settings() -> Settings:
@@ -56,6 +68,12 @@ def load_settings() -> Settings:
         browser_min_event_sec=float(os.getenv("BROWSER_MIN_EVENT_SEC", "1")),
         native_host_log=_resolve(
             os.getenv("NATIVE_HOST_LOG", "./data/logs/native_host.log")
+        ),
+        terminal_logging=_flag(os.getenv("TERMINAL_LOGGING", "on")),
+        terminal_history_path=(
+            Path(os.environ["TERMINAL_HISTORY_PATH"]).expanduser()
+            if os.getenv("TERMINAL_HISTORY_PATH", "").strip()
+            else None
         ),
     )
 

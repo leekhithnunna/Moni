@@ -13,8 +13,8 @@
   - Phase 1 — Agent collector (Windows, local buffer): **DONE**
   - Phase 2 — Server + auth + roles + sync + dashboards: **DONE** (2A + 2B)
   - Phase 3 — Browser tabs (Chromium): **DONE**
-  - Phase 4 — Terminal: **NEXT**
-  - Phase 5 — Polish & deploy: pending
+  - Phase 4 — Terminal: **DONE**
+  - Phase 5 — Polish & deploy: **NEXT**
 
 ## 1. Project overview
 
@@ -362,8 +362,14 @@ Build strictly in order; don't start a phase until the previous one runs.
   extra = {domain, url}. Registration: `agent/scripts/register_native_host.ps1`
   (HKCU keys for Chrome, Edge, Brave; `-Uninstall`). Dashboard: Source=Browser shows
   time by site (`/api/totals?group_by=domain`). Firefox: later.
-- **Phase 4 — Terminal:** parse PowerShell `ConsoleHost_history.txt` (bash/zsh on
-  other OSes) into `source='terminal'` events, reusing `redact.py`.
+- **Phase 4 — Terminal: DONE.** `ingest/shell_history.py` reads PowerShell
+  `ConsoleHost_history.txt` into `source='terminal'` point events (redacted title,
+  end/duration null, start_ts = ingestion time, extra = {shell, time:"ingested",
+  seq}). The loop calls it at recording start, every `SYNC_INTERVAL`, and at stop.
+  A byte offset + tail hash (buffer v4 `ingest_offsets`) prevents duplicates and
+  survives PSReadLine trimming; tracking starts at end-of-file whenever recording
+  (re)starts, so nothing typed while logged out/off is stored. `TERMINAL_LOGGING`
+  (default on) and `TERMINAL_HISTORY_PATH` in agent/.env. bash/zsh are stubs.
 - **Phase 5 — Polish & deploy:** agent as background task (Task Scheduler / NSSM),
   TLS, token revocation, CSV export, charts, friend-facing install guide.
 
@@ -422,4 +428,6 @@ POLL_INTERVAL=2
 IDLE_THRESHOLD=60
 SYNC_INTERVAL=15
 TOKEN_STORE=./data/agent_state.db   # stays on Drive; never shared across machines
+TERMINAL_LOGGING=on                 # off = shell history never read
+TERMINAL_HISTORY_PATH=              # empty = PSReadLine default
 ```

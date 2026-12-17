@@ -55,6 +55,18 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE pending_events ADD COLUMN updated_at TEXT;
     """,
+    # v4: read position in append-only files (shell history). active = 0 while
+    # not recording; the next active read starts again from the end of the file.
+    """
+    CREATE TABLE ingest_offsets (
+      source     TEXT PRIMARY KEY,
+      path       TEXT NOT NULL,
+      offset     INTEGER NOT NULL,
+      tail_hash  TEXT,
+      active     INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 SYNC_PENDING, SYNC_DONE, SYNC_REJECTED = 0, 1, -1
@@ -187,6 +199,76 @@ def recent_events(limit: int = 20, db_path: Path | None = None) -> list[dict[str
         }
         for r in rows
     ]
+
+
+# ---------- file ingest offsets ----------
+
+
+@dataclass(frozen=True)
+class IngestOffset:
+    source: str
+    path: str
+    offset: int
+    tail_hash: str | None  # sha256 of the bytes just before offset (never the bytes)
+    active: bool
+
+
+def get_ingest_offset(source: str, db_path: Path | None = None) -> IngestOffset | None:
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT source, path, offset, tail_hash, active FROM ingest_offsets WHERE source = ?",
+            (source,),
+        ).fetchone()
+    if row is None:
+        return None
+    return IngestOffset(
+        row["source"], row["path"], row["offset"], row["tail_hash"], bool(row["active"])
+    )
+
+
+def _save_offset(conn: sqlite3.Connection, state: IngestOffset) -> None:
+    conn.execute(
+        "INSERT INTO ingest_offsets (source, path, offset, tail_hash, active, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET path = excluded.path, "
+        "offset = excluded.offset, tail_hash = excluded.tail_hash, active = excluded.active, "
+        "updated_at = excluded.updated_at",
+        (
+            state.source,
+            state.path,
+            state.offset,
+            state.tail_hash,
+            int(state.active),
+            _now(),
+        ),
+    )
+
+
+def save_ingest_offset(state: IngestOffset, db_path: Path | None = None) -> None:
+    with connect(db_path) as conn:
+        _save_offset(conn, state)
+
+
+def add_events_and_offset(
+    payloads: list[dict[str, Any]],
+    owner: str | None,
+    state: IngestOffset,
+    db_path: Path | None = None,
+) -> list[str]:
+    """Queue events AND move the read offset in one transaction: both happen or
+    neither does, so a crash can never duplicate or drop a command."""
+    ids = [str(uuid.uuid4()) for _ in payloads]
+    now = _now()
+    with connect(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO pending_events (client_event_id, payload, created_at, owner) "
+            "VALUES (?, ?, ?, ?)",
+            [
+                (cid, json.dumps(p), now, owner)
+                for cid, p in zip(ids, payloads, strict=True)
+            ],
+        )
+        _save_offset(conn, state)
+    return ids
 
 
 # ---------- agent state ----------

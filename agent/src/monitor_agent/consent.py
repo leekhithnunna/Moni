@@ -28,8 +28,9 @@ While you are LOGGED IN, this agent records on this computer:
   - which window is in focus, its title, and for how long
   - which apps are running (your Windows account only)
   - idle periods (no keyboard/mouse input), but never WHAT you type
-  - later phases, if installed: browser tab titles/URLs and
-    PowerShell command history (with secrets redacted)
+  - browser tab titles/URLs, if you install the browser extension
+  - commands from your PowerShell history file (secrets redacted;
+    switch off with TERMINAL_LOGGING=off in agent/.env)
 
 It does NOT record keystrokes, screenshots, or screen video.
 
