@@ -24,6 +24,10 @@ recorded until you accept the consent notice and sign in.
 1. Enter the **server address** your admin gave you.
 2. Read the consent notice and click/type **I agree**. (Declining means nothing is recorded.)
 3. **Log in** with your username and password.
+   - **New user?** If your admin gave you an **invite code** instead of an account,
+     click **Create account…** in the login window, choose a username and a
+     password (at least 8 characters), type the invite code, and click
+     **Create account**. You are logged in right away.
 4. Recording starts and a **"Monitoring started"** notification appears.
 
 ## Using it

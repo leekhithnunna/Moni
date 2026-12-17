@@ -28,8 +28,9 @@ The full spec and rules are in [CLAUDE.md](CLAUDE.md).
 
 The person running the server builds one package per OS (see
 [Build the packages](#build-the-packages)) and sends it with the **server address**
-(`https://…`), your **username and password**, and, only for a LAN test server,
-**`ca.pem`**. Every package runs the same `setup`: it asks for the server address,
+(`https://…`) and either your **username and password** or an **invite code**
+(then you create your own account: **Create account…** in the login window), and,
+only for a LAN test server, **`ca.pem`**. Every package runs the same `setup`: it asks for the server address,
 connects your browsers, installs the background start-up, and then shows the
 **consent notice** and the **login**. Nothing is recorded before you accept and log
 in, and nothing after you log out.
@@ -336,6 +337,8 @@ Copy-Item .env.example .env   # then set JWT_SECRET and SESSION_SECRET (see belo
 #   SEED_ADMIN_USERNAME=admin@gmail.com
 #   SEED_ADMIN_PASSWORD=<a strong password, at least 8 characters>
 python -m monitor_server.db   # creates that admin if it doesn't exist yet
+# Optional: let friends create their own accounts with an invite code
+#   REGISTRATION_CODE=<a code you share only with them>   (empty = off)
 
 # Agent (in a new terminal)
 cd "L:\My Drive\Monitor\agent"
@@ -766,6 +769,11 @@ Browse to <http://127.0.0.1:8000> and sign in.
   and **Add user** (username, which may be an email, password, role). The same from
   the command line: `python -m monitor_server.manage set-role NAME admin|user`, and
   over the API (Bearer, admin only): `POST /api/users`, `POST /api/users/{id}/role`.
+- **Create account** (only while `REGISTRATION_CODE` is set in `server/.env`): the
+  login page links to `/register`, where a new user picks a username and password
+  and types your invite code. The agent's login window has the same thing
+  (**Create account…**), and so does `monitor-agent signup`. New accounts are
+  always regular users; change or empty the code to stop further sign-ups.
 - **Password** (everyone, top bar): change your own password. It needs the current
   one, and afterwards every login of yours ends (dashboard and agents), so log in again
   with the new password. The seeded admin should do this right after the first sign-in.

@@ -16,6 +16,8 @@
     </label>
     <button type="submit" class="primary">Sign in</button>
     <p class="fine">Admins can see every user's activity. Regular users see only their own.</p>
+    {% if can_register %}<p class="fine"><a href="/register">New here? Create an account</a>
+      (needs the invite code from your admin)</p>{% endif %}
   </form>
 </main>
 {% endblock %}

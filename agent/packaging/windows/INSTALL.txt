@@ -19,6 +19,8 @@ Install (no admin rights needed)
        (shown because this program isn't signed with a paid certificate)
   4. Enter the server address you were given (and the ca.pem file, only if you
      were sent one), then read the notice, click "I agree" and log in.
+     New user with an invite code instead of a password? In the login window
+     click "Create account...", choose a username and password, type the code.
 
 When you have logged in, recording starts at once and Windows shows
 "Monitoring started". The Monitor icon sits in the system tray (click the ^

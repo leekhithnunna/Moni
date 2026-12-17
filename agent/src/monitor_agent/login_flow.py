@@ -30,6 +30,27 @@ def try_login(username: str, password: str) -> str | None:
     return None
 
 
+def try_register(
+    username: str, password: str, repeat: str, invite_code: str
+) -> str | None:
+    """For the "Create account" form: create the account with the admin's invite
+    code, then log in with it (recording starts, consent already given).
+    None on success, else the message to show."""
+    if not username or not password or not invite_code:
+        return "Fill in username, password and the invite code."
+    if password != repeat:
+        return "The passwords don't match."
+    try:
+        created = auth.register(username, password, invite_code)
+    except auth.AuthError as exc:
+        return str(exc)
+    log.info("Created account %s.", created)
+    problem = try_login(created, password)
+    if problem:
+        return f"Account created, but logging in failed: {problem}"
+    return None
+
+
 def gui_consent_and_login() -> bool:
     """Show the consent notice (if not accepted yet), then the login form (if
     logged out). True when the agent ends up consented AND logged in.
@@ -46,7 +67,7 @@ def gui_consent_and_login() -> bool:
         buffer.set_consent(True)
         log.info("Consent recorded.")
     if auth.current_session() is None:
-        gui.ask_login(buffer.get_state()["username"], try_login)
+        gui.ask_login(buffer.get_state()["username"], try_login, try_register)
     return auth.current_session() is not None
 
 

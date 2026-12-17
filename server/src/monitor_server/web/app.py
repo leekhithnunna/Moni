@@ -101,14 +101,66 @@ def _add_dashboard_routes(app: FastAPI) -> None:
     def login_page(request: Request) -> Response:
         if _dashboard_user(request) is not None:
             return _redirect("/dashboard")
-        notice = (
-            "Password changed. Sign in with the new one (and log in again on each agent)."
-            if request.query_params.get("changed")
-            else None
-        )
+        notice = None
+        if request.query_params.get("changed"):
+            notice = "Password changed. Sign in with the new one (and log in again on each agent)."
+        elif request.query_params.get("registered"):
+            notice = "Account created. Sign in with your new username and password."
         return templates.TemplateResponse(
-            request, "login.html", {"error": None, "notice": notice}
+            request,
+            "login.html",
+            {
+                "error": None,
+                "notice": notice,
+                "username": request.query_params.get("username"),
+                "can_register": bool(config.settings.registration_code),
+            },
         )
+
+    # ----- Self-registration with the admin's invite code (REGISTRATION_CODE). -----
+    # A public form like /login: no session cookie is read or written, and it can
+    # only ever create a 'user' account.
+
+    def register_page(
+        request: Request,
+        error: str | None = None,
+        form: dict[str, str] | None = None,
+        status_code: int = status.HTTP_200_OK,
+    ) -> Response:
+        return templates.TemplateResponse(
+            request,
+            "register.html",
+            {
+                "error": error,
+                "form": form or {},
+                "min_password": config.settings.password_min_length,
+            },
+            status_code=status_code,
+        )
+
+    @app.get("/register", response_class=HTMLResponse, include_in_schema=False)
+    def register_get(request: Request) -> Response:
+        if not config.settings.registration_code:
+            return _redirect("/login")
+        return register_page(request)
+
+    @app.post("/register", include_in_schema=False)
+    def register_post(
+        request: Request,
+        username: Annotated[str, Form(max_length=64)],
+        password: Annotated[str, Form(max_length=256)],
+        repeat_password: Annotated[str, Form(max_length=256)],
+        invite_code: Annotated[str, Form(max_length=256)],
+    ) -> Response:
+        form = {"username": username}
+        if password != repeat_password:
+            return register_page(request, "The passwords don't match.", form, 400)
+        try:
+            created = routes_auth.register_user(username, password, invite_code)
+        except routes_auth.RegistrationError as exc:
+            return register_page(request, str(exc), form, exc.status_code)
+        query = urlencode({"registered": 1, "username": created.username})
+        return _redirect(f"/login?{query}")
 
     @app.post("/login", include_in_schema=False)
     def login_submit(
@@ -122,7 +174,11 @@ def _add_dashboard_routes(app: FastAPI) -> None:
             return templates.TemplateResponse(
                 request,
                 "login.html",
-                {"error": "Invalid username or password", "username": username},
+                {
+                    "error": "Invalid username or password",
+                    "username": username,
+                    "can_register": bool(config.settings.registration_code),
+                },
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
         response = _redirect("/dashboard")

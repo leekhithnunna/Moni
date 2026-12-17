@@ -5,22 +5,63 @@ open_session/close_session are shared with the web dashboard's login form.
 
 from __future__ import annotations
 
+import hmac
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Response, status
 
-from monitor_server import auth, db, manage
+from monitor_server import auth, config, db, manage
 from monitor_server.deps import UserDep
 from monitor_server.manage import normalize_username
-from monitor_server.models import LoginRequest, LoginResponse, PasswordChange
+from monitor_server.models import (
+    LoginRequest,
+    LoginResponse,
+    PasswordChange,
+    RegisterRequest,
+    UserRoleOut,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 class InvalidLogin(Exception):
     pass
+
+
+class RegistrationError(Exception):
+    """Self-registration refused; .status is the HTTP status to answer with."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+REGISTRATION_OFF = "Registration is off on this server: ask your admin for an account."
+WRONG_INVITE = "Wrong invite code. Ask your admin for the current one."
+
+
+def register_user(username: str, password: str, invite_code: str) -> UserRoleOut:
+    """Create a 'user' account if REGISTRATION_CODE is set and matches.
+    Never creates an admin. Shared by POST /auth/register and the /register page."""
+    code = config.settings.registration_code
+    if not code:
+        raise RegistrationError(REGISTRATION_OFF, status.HTTP_403_FORBIDDEN)
+    if not hmac.compare_digest(invite_code.encode(), code.encode()):
+        auth.burn_verify(password)  # an argon2's worth of time per wrong guess
+        raise RegistrationError(WRONG_INVITE, status.HTTP_403_FORBIDDEN)
+    try:
+        with db.connect() as conn:
+            new_id = manage.create_user(conn, username, password, role="user")
+    except manage.UserError as exc:
+        taken = "already exists" in str(exc)
+        raise RegistrationError(
+            str(exc), status.HTTP_409_CONFLICT if taken else status.HTTP_400_BAD_REQUEST
+        ) from None
+    return UserRoleOut(
+        user_id=new_id, username=normalize_username(username), role="user"
+    )
 
 
 @dataclass(frozen=True)
@@ -110,6 +151,18 @@ def login(body: LoginRequest) -> LoginResponse:
     return LoginResponse(
         token=opened.token, role=opened.role, expires_at=opened.expires_at
     )
+
+
+@router.post(
+    "/register", response_model=UserRoleOut, status_code=status.HTTP_201_CREATED
+)
+def register(body: RegisterRequest) -> UserRoleOut:
+    """New user signs up with the admin's invite code (403 when off or wrong,
+    409 name taken, 400 bad name/weak password). Then log in as usual."""
+    try:
+        return register_user(body.username, body.password, body.invite_code)
+    except RegistrationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

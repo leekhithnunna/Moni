@@ -17,6 +17,8 @@ Install
        - macOS 14 and earlier: Control-click the app > Open > Open.
   3. Enter the server address you were given (and the ca.pem file, only if you
      were sent one). Then read the notice, click "I agree" and log in.
+     New user with an invite code? Click "Create account..." in the login
+     window, choose a username and password and type the code.
 
 Recording then starts at once and macOS shows "Monitoring started" (allow
 notifications from Monitor Agent if asked). The Monitor icon is in the menu

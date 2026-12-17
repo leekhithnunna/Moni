@@ -352,6 +352,15 @@ an update made mid-upload is never lost.
   same UPDATE, so concurrent demotions can't both pass). CLI: `manage set-role NAME
   admin|user` (same guard). There is no delete-user feature (so the "never delete
   the last admin" rule holds trivially; add the same guard if one is ever built).
+- `POST /auth/register` — **public**, no auth: `{username, password, invite_code}`
+  → 201 `{user_id, username, role:"user"}`. Only when `REGISTRATION_CODE` is set
+  in server/.env (empty = off → 403); a wrong code → 403 (constant-time compare +
+  an argon2-length delay); 409 name taken; 400 bad name/weak password. **Always
+  creates role `user`, never admin.** It doesn't log in; the client logs in next.
+  Dashboard twin: `GET/POST /register` (public form like `/login`: reads/writes
+  no cookie; link on the login page only while registration is on) →
+  `/login?registered=1`. Agent: login window "Create account…" (sign-up, then
+  automatic login) and CLI `monitor-agent signup`.
 - `POST /auth/password` — any role, Bearer: `{current_password, new_password}` →
   204; 400 wrong current / weak / unchanged. Argon2 re-hash, then **every session
   of that user ends** (agents + dashboard): all their tokens are revoked.
@@ -545,6 +554,11 @@ Build strictly in order; don't start a phase until the previous one runs.
     (server/.env, never in source) via `python -m monitor_server.db`, created only
     if absent (never reset). Users page + API + `manage set-role` (last-admin
     guard); change-my-password API + dashboard form (revokes every token).
+  - **Self-registration** (user-approved): new users create their own `user`
+    account with the admin's invite code (`REGISTRATION_CODE`; off when empty)
+    from the agent's login window ("Create account…"), `monitor-agent signup`
+    or the dashboard's `/register`. Consent is still shown before the login /
+    sign-up window, and nothing is recorded before login.
   - **Installers**: Windows `setup.exe` (Inno Setup 6, per-user, icon) + zip; mac
     .dmg / linux tarball scripts updated (built on those OSes only). Every setup:
     server address → consent → login → tray running + starts at every sign-in.
@@ -632,6 +646,7 @@ FORWARDED_ALLOW_IPS=127.0.0.1   # proxies trusted for X-Forwarded-Proto
 EXPORT_MAX_ROWS=100000          # most event rows per CSV export
 SEED_ADMIN_USERNAME=            # e.g. admin@gmail.com; created by `python -m monitor_server.db`
 SEED_ADMIN_PASSWORD=            # only if absent; never committed; change it after first login
+REGISTRATION_CODE=              # empty = no self-sign-up; set = invite code for new users
 ```
 Agent (`agent/.env`):
 ```

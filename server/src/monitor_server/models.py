@@ -147,6 +147,14 @@ class UserRoleOut(BaseModel):
     role: Role
 
 
+class RegisterRequest(BaseModel):
+    """Self-registration: always creates a 'user' (never an admin)."""
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+    invite_code: str = Field(min_length=1, max_length=256)
+
+
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=1, max_length=256)

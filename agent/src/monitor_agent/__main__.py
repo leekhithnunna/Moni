@@ -97,7 +97,7 @@ def _auth(action: str) -> Callable[[list[str], str], None]:
             raise SystemExit(login_flow.main())  # the tray's consent + login window
         asking_help = "-h" in args or "--help" in args
         if (
-            action == "login"
+            action in ("login", "signup")
             and not asking_help
             and not configure.ensure_configured(background=False)
         ):
@@ -234,6 +234,10 @@ COMMANDS: dict[str, Command] = {
     "configure": Command("set the server address and optional CA file", _configure),
     "login": Command(
         "log in (consent notice first if needed); --gui = in a window", _auth("login")
+    ),
+    "signup": Command(
+        "new user: create your account (needs the admin's invite code)",
+        _auth("signup"),
     ),
     "logout": Command("log out: recording and sync stop", _auth("logout")),
     "status": Command("show server, login state, buffer and folders", _auth("status")),

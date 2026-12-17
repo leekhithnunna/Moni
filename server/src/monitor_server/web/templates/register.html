@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Create account · Monitor{% endblock %}
+{% block body %}
+<main class="login">
+  <form class="card login-card" method="post" action="/register">
+    <h1>Create account</h1>
+    <p class="muted">You need the invite code from the person who runs this server.</p>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <label>Username
+      <input name="username" autocomplete="username" required maxlength="64"
+             value="{{ form.username or '' }}" autofocus>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="new-password" required
+             minlength="{{ min_password }}" maxlength="256">
+    </label>
+    <label>Repeat password
+      <input name="repeat_password" type="password" autocomplete="new-password" required
+             maxlength="256">
+    </label>
+    <label>Invite code
+      <input name="invite_code" autocomplete="off" required maxlength="256">
+    </label>
+    <button type="submit" class="primary">Create account</button>
+    <p class="fine">Username: letters, digits and <code>_ . @ + -</code> (an email works).
+      Password: at least {{ min_password }} characters. New accounts are regular users:
+      they see only their own activity, and the server's admin can see it too.</p>
+    <p class="fine"><a href="/login">Already have an account? Sign in</a></p>
+  </form>
+</main>
+{% endblock %}

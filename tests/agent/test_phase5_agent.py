@@ -144,7 +144,7 @@ def fake_gui(monkeypatch):
         assert "ADMIN CAN SEE" in notice  # the full notice is shown
         return answers["consent"]
 
-    def ask_login(default_username, try_login) -> bool:
+    def ask_login(default_username, try_login, try_register=None) -> bool:
         calls["login"] += 1
         if answers["login"] is None:
             return False  # "Not now"

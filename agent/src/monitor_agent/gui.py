@@ -66,19 +66,31 @@ def ask_consent(notice: str) -> bool:
     return answer["agreed"]
 
 
+TryRegister = Callable[[str, str, str, str], str | None]
+
+
 def ask_login(
-    default_username: str | None, try_login: Callable[[str, str], str | None]
+    default_username: str | None,
+    try_login: Callable[[str, str], str | None],
+    try_register: TryRegister | None = None,
 ) -> bool:
     """Username/password form. try_login returns None on success or an error to
-    show (wrong password, server unreachable); the person can retry or cancel."""
+    show (wrong password, server unreachable); the person can retry or cancel.
+    With try_register, a "Create account…" button opens the sign-up form; a
+    successful sign-up also logs in, which closes this window too."""
     root = _root()
     result = {"ok": False}
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
-    ttk.Label(
-        frame,
-        text="Log in to start recording.\nNothing is recorded while you are logged out.",
-    ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+    intro = "Log in to start recording.\nNothing is recorded while you are logged out."
+    if try_register is not None:
+        intro += (
+            "\n\nNew user? Click “Create account…” first "
+            "(you need the invite code from your admin)."
+        )
+    ttk.Label(frame, text=intro, wraplength=380, justify="left").grid(
+        row=0, column=0, columnspan=2, sticky="w", pady=(0, 12)
+    )
     user_var = tk.StringVar(value=default_username or "")
     pass_var = tk.StringVar()
     ttk.Label(frame, text="Username").grid(row=1, column=0, sticky="w")
@@ -102,8 +114,18 @@ def ask_login(
             error.configure(text=message)
             pass_entry.focus_set()
 
+    def create_account() -> None:
+        assert try_register is not None
+        if _register_dialog(root, try_register):
+            result["ok"] = True
+            root.destroy()
+
     buttons = ttk.Frame(frame, padding=(0, 12, 0, 0))
-    buttons.grid(row=4, column=0, columnspan=2, sticky="e")
+    buttons.grid(row=4, column=0, columnspan=2, sticky="we")
+    if try_register is not None:
+        ttk.Button(buttons, text="Create account…", command=create_account).pack(
+            side="left"
+        )
     ttk.Button(buttons, text="Not now", command=root.destroy).pack(side="right")
     ttk.Button(buttons, text="Log in", command=submit).pack(side="right", padx=8)
     root.bind("<Return>", submit)
@@ -112,6 +134,79 @@ def ask_login(
     (pass_entry if default_username else user_entry).focus_set()
     root.mainloop()
     return result["ok"]
+
+
+def _register_dialog(parent: tk.Tk, try_register: TryRegister) -> bool:
+    """Modal sign-up form over the login window. True once the account exists
+    and is logged in; Back/close = False (back to the login form)."""
+    win = tk.Toplevel(parent)
+    win.title(f"{TITLE}: create account")
+    win.resizable(False, False)
+    win.transient(parent)
+    win.attributes("-topmost", True)
+    done = {"ok": False}
+    frame = ttk.Frame(win, padding=16)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(
+        frame,
+        text="Create your Monitor account.\n"
+        "The invite code comes from the person who runs the server.",
+        justify="left",
+    ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+    fields = {
+        name: tk.StringVar() for name in ("username", "password", "repeat", "code")
+    }
+    rows = [
+        ("Username", "username", ""),
+        ("Password", "password", "•"),
+        ("Repeat password", "repeat", "•"),
+        ("Invite code", "code", ""),
+    ]
+    entries = []
+    for i, (label, key, show) in enumerate(rows, start=1):
+        ttk.Label(frame, text=label).grid(row=i, column=0, sticky="w")
+        entry = ttk.Entry(frame, textvariable=fields[key], show=show, width=28)
+        entry.grid(row=i, column=1, pady=2)
+        entries.append(entry)
+    ttk.Label(
+        frame,
+        text="Username: letters, digits, _ . @ + - (an email works).",
+        foreground="#555",
+    ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
+    error = ttk.Label(frame, text="", foreground="#b3261e", wraplength=340)
+    error.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+    def submit(_event: object = None) -> None:
+        error.configure(text="Creating your account…")
+        win.update_idletasks()
+        message = try_register(
+            fields["username"].get().strip(),
+            fields["password"].get(),
+            fields["repeat"].get(),
+            fields["code"].get().strip(),
+        )
+        if message is None:
+            done["ok"] = True
+            win.destroy()
+        else:
+            error.configure(text=message)
+
+    buttons = ttk.Frame(frame, padding=(0, 12, 0, 0))
+    buttons.grid(row=7, column=0, columnspan=2, sticky="e")
+    ttk.Button(buttons, text="Back", command=win.destroy).pack(side="right")
+    ttk.Button(buttons, text="Create account", command=submit).pack(
+        side="right", padx=8
+    )
+    win.bind("<Return>", submit)
+    win.protocol("WM_DELETE_WINDOW", win.destroy)
+    win.update_idletasks()
+    x = parent.winfo_rootx() + 20
+    y = parent.winfo_rooty() + 20
+    win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    entries[0].focus_set()
+    win.grab_set()
+    parent.wait_window(win)
+    return done["ok"]
 
 
 def ask_server(current_url: str, try_save: Callable[[str, str], str | None]) -> bool:

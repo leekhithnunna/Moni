@@ -47,6 +47,9 @@ class Settings:
     forwarded_allow_ips: (
         str  # proxies trusted for X-Forwarded-Proto (Caddy, cloudflared)
     )
+    # Self-registration: empty = off. Set = new users may create a 'user' account
+    # if they know this invite code (agent login window or /register).
+    registration_code: str = ""
 
 
 class TLSConfigError(ValueError):
@@ -93,6 +96,7 @@ def load_settings() -> Settings:
         ssl_certfile=_optional_path("SSL_CERTFILE"),
         ssl_keyfile=_optional_path("SSL_KEYFILE"),
         forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),
+        registration_code=os.getenv("REGISTRATION_CODE", "").strip(),
     )
 
 
